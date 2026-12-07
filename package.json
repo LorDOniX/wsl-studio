@@ -1,0 +1,38 @@
+{
+  "name": "wsl-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lokální webové IDE pro WSL2 (Monaco, xterm.js, node-pty, tmux)",
+  "engines": {
+    "node": ">=22.12 <27"
+  },
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "tsc -b shared server && npm run build -w client",
+    "start": "node server/dist/index.js",
+    "token": "node scripts/token.mjs",
+    "sessions": "node scripts/sessions.mjs",
+    "typecheck": "tsc -b shared server && npm run typecheck -w client",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "npm run build && playwright test",
+    "test:all": "npm test && npm run test:e2e"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.0",
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.0"
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true,
+    "esbuild@0.28.2": true
+  }
+}

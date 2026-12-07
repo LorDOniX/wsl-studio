@@ -1,0 +1,122 @@
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { z } from 'zod';
+import { readJson, writeJsonAtomic } from './state-store.js';
+import { log } from './log.js';
+
+export const CONFIG_SCHEMA_VERSION = 1;
+
+export const ConfigFileSchema = z.object({
+  schemaVersion: z.literal(CONFIG_SCHEMA_VERSION),
+  /** Povolené kořeny projektů (lze použít ~). Aplikace nic mimo ně neregistruje. */
+  projectRoots: z.array(z.string().min(1)).max(50),
+  /** Port produkčního serveru. */
+  port: z.number().int().min(1024).max(65535).default(4170),
+  /** Shell pro nové terminály. Prázdné = $SHELL nebo /bin/bash. */
+  shell: z.string().default(''),
+  limits: z
+    .object({
+      maxSessionsPerProject: z.number().int().min(1).max(100).default(20),
+      maxSessionsTotal: z.number().int().min(1).max(500).default(60),
+      maxClientsPerSession: z.number().int().min(1).max(16).default(4),
+    })
+    .default({ maxSessionsPerProject: 20, maxSessionsTotal: 60, maxClientsPerSession: 4 }),
+});
+export type ConfigFile = z.infer<typeof ConfigFileSchema>;
+
+export interface RuntimeConfig {
+  file: ConfigFile;
+  configDir: string;
+  stateDir: string;
+  configPath: string;
+  /** Kanonicky rozbalené kořeny (bez ~), v pořadí z konfigurace. */
+  projectRoots: string[];
+  /** Adresa, na které backend naslouchá. Vždy loopback. */
+  host: '127.0.0.1';
+  port: number;
+  /** Porty, přes které může prohlížeč IDE oslovit (prod port, v dev i port Vite). */
+  publicPorts: number[];
+  /** Port, který se uživateli ukáže v přihlašovací URL. */
+  publicPort: number;
+  shell: string;
+  tmuxSocket: string;
+  staticDir: string | null;
+  dev: boolean;
+}
+
+export function expandHome(p: string): string {
+  if (p === '~') return homedir();
+  if (p.startsWith('~/')) return join(homedir(), p.slice(2));
+  return p;
+}
+
+function defaultConfig(): ConfigFile {
+  return {
+    schemaVersion: CONFIG_SCHEMA_VERSION,
+    projectRoots: ['~/projekty', '~/projects'],
+    port: 4170,
+    shell: '',
+    limits: { maxSessionsPerProject: 20, maxSessionsTotal: 60, maxClientsPerSession: 4 },
+  };
+}
+
+function envPort(name: string): number | undefined {
+  const v = process.env[name];
+  if (!v) return undefined;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1024 || n > 65535) {
+    throw new Error(`Proměnná ${name} musí být port 1024–65535.`);
+  }
+  return n;
+}
+
+export interface LoadConfigOptions {
+  /** Přepíše port (testy, dev). */
+  port?: number;
+  dev?: boolean;
+  staticDir?: string | null;
+  configDir?: string;
+  stateDir?: string;
+  tmuxSocket?: string;
+  publicPorts?: number[];
+  publicPort?: number;
+}
+
+export async function loadConfig(opts: LoadConfigOptions = {}): Promise<RuntimeConfig> {
+  const configDir = opts.configDir ?? (process.env.WSL_STUDIO_CONFIG_DIR || join(homedir(), '.config', 'wsl-studio'));
+  const stateDir = opts.stateDir ?? (process.env.WSL_STUDIO_STATE_DIR || join(homedir(), '.local', 'state', 'wsl-studio'));
+  const configPath = join(configDir, 'config.json');
+
+  let created = false;
+  const file = await readJson(configPath, ConfigFileSchema, () => {
+    created = true;
+    return defaultConfig();
+  });
+  if (created) {
+    await writeJsonAtomic(configPath, file);
+    log.info('config', `Vytvořena výchozí konfigurace ${configPath}`);
+  }
+
+  const port = opts.port ?? envPort('WSL_STUDIO_PORT') ?? file.port;
+  const dev = opts.dev ?? false;
+  const publicPorts = opts.publicPorts ?? [port];
+  const publicPort = opts.publicPort ?? publicPorts[0] ?? port;
+  const shell = file.shell || process.env.SHELL || '/bin/bash';
+  if (!shell.startsWith('/')) throw new Error('Konfigurace "shell" musí být absolutní cesta.');
+
+  return {
+    file,
+    configDir,
+    stateDir,
+    configPath,
+    projectRoots: file.projectRoots.map((r) => resolve(expandHome(r))),
+    host: '127.0.0.1',
+    port,
+    publicPorts,
+    publicPort,
+    shell,
+    tmuxSocket: opts.tmuxSocket ?? (process.env.WSL_STUDIO_TMUX_SOCKET || 'wsl-studio'),
+    staticDir: opts.staticDir ?? null,
+    dev,
+  };
+}
