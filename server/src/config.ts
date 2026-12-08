@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
+import { AgentInterruptKey, AgentProfileId } from '@wsls/shared';
 import { readJson, writeJsonAtomic } from './state-store.js';
 import { log } from './log.js';
 
@@ -8,6 +9,12 @@ export const CONFIG_SCHEMA_VERSION = 1;
 
 export const DEFAULT_HIDE = ['.git', '.DS_Store', 'Thumbs.db'];
 export const DEFAULT_EXCLUDE = ['node_modules', 'dist', 'build', 'coverage', '.cache', '.next', '.nuxt', '.turbo', '.vite', '.parcel-cache', '__pycache__', '.venv'];
+
+/** Výchozí profily: Esc přeruší práci agenta (Ctrl+C by oba CLI ukončil). */
+export const DEFAULT_AGENT_PROFILES = [
+  { id: 'claude', label: 'Claude Code', command: 'claude', args: [], versionArgs: ['--version'], interruptKeys: ['Escape'] },
+  { id: 'codex', label: 'Codex', command: 'codex', args: [], versionArgs: ['--version'], interruptKeys: ['Escape'] },
+];
 
 export const ConfigFileSchema = z.object({
   schemaVersion: z.literal(CONFIG_SCHEMA_VERSION),
@@ -27,6 +34,28 @@ export const ConfigFileSchema = z.object({
       exclude: z.array(z.string().min(1).max(200)).max(200).default(DEFAULT_EXCLUDE),
     })
     .default({ maxTextBytes: 5 * 1024 * 1024, hide: DEFAULT_HIDE, exclude: DEFAULT_EXCLUDE }),
+  /**
+   * Profily AI agentů (CLI). Jen odsud – API ani UI je nemůže vytvořit ani změnit (žádný skrytý obecný exec).
+   * Spouští se v login shellu: `$SHELL -lic 'exec "$0" "$@"' <command> <args…>`.
+   */
+  agentProfiles: z
+    .array(
+      z.object({
+        id: AgentProfileId,
+        label: z.string().trim().min(1).max(40),
+        command: z
+          .string()
+          .min(1)
+          .max(500)
+          .refine((c) => !/[\u0000-\u001f]/.test(c) && !c.startsWith('-'), 'Neplatný příkaz.'),
+        args: z.array(z.string().max(1000).refine((a) => !a.includes('\0'))).max(50).default([]),
+        versionArgs: z.array(z.string().max(100)).max(5).default(['--version']),
+        interruptKeys: z.array(AgentInterruptKey).min(1).max(5).default(['Escape']),
+      }),
+    )
+    .max(20)
+    .refine((l) => new Set(l.map((p) => p.id)).size === l.length, 'Duplicitní id profilu agenta.')
+    .default(DEFAULT_AGENT_PROFILES),
   limits: z
     .object({
       maxSessionsPerProject: z.number().int().min(1).max(100).default(20),
@@ -70,6 +99,7 @@ function defaultConfig(): ConfigFile {
     port: 4170,
     shell: '',
     files: { maxTextBytes: 5 * 1024 * 1024, hide: DEFAULT_HIDE, exclude: DEFAULT_EXCLUDE },
+    agentProfiles: DEFAULT_AGENT_PROFILES,
     limits: { maxSessionsPerProject: 20, maxSessionsTotal: 60, maxClientsPerSession: 4 },
   };
 }

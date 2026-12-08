@@ -47,6 +47,11 @@ export const ERROR_CODES = [
   'GIT_IDENTITY_MISSING',
   'NOTHING_TO_COMMIT',
   'INVALID_BRANCH',
+  'AGENT_PROFILE_NOT_FOUND',
+  'AGENT_UNAVAILABLE',
+  'NOT_AN_AGENT',
+  'PROCESS_RUNNING',
+  'PROCESS_EXITED',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

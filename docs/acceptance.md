@@ -2,7 +2,7 @@
 
 Legenda: **✅ auto** = ověřeno automatickým testem · **🖐 ručně** = nutné ověřit uživatelem ve WSL/Windows · **⏳** = etapa ještě není implementovaná · **◐** = částečně
 
-Stav k 2026-12-08 (etapy 0–3 = MVP, etapa 4 – Git).
+Stav k 2026-12-08 (etapy 0–3 = MVP, etapa 4 – Git, etapa 5 – AI agenti).
 
 ## MVP
 
@@ -30,11 +30,11 @@ Stav k 2026-12-08 (etapy 0–3 = MVP, etapa 4 – Git).
 |---|---|
 | Git panel (status, diff, stage/unstage, commit) | ✅ auto – `integration/git.test.ts` (status všech sekcí, diff index/HEAD/pracovní strom/nový/smazaný/binární/přejmenovaný/konflikt, stage/unstage, commit, větve, fetch/pull/push s lokálním remote, přihlášení → 403, podadresář repa, merge konflikt), `e2e/git.spec.ts` (UI: dekorace, DiffEditor, zaškrtávátka, commit, nová větev, push -u, dialog přihlášení → terminál). Skutečný GitHub/GitLab remote s SSH/HTTPS přihlášením 🖐 ručně |
 | Git s názvy obsahujícími mezery, pomlčky, češtinu | ✅ auto – `a b.ts`, `-dash.ts`, `čeština.ts`, `nový soubor.ts`, `x*.ts` (doslovně, ne jako vzor), větev `feature/č-1` (integrace + e2e) |
-| Codex a Claude Code v samostatných relacích | ⏳ etapa 5 (Codex v tomto prostředí není nainstalován) |
-| Odpojení agenta nepřeruší tmux relaci; změny na disku se objeví v Exploreru a Git panelu | ◐ mechanismus relací je stejný jako u shellových (✅ auto); změny zvenku v Exploreru i Git panelu ✅ auto (`e2e/git.spec.ts`, `git-changed` po `git add` z terminálu v integraci); agentní profily ⏳ etapa 5 |
+| Codex a Claude Code v samostatných relacích | ✅ auto ◐ / 🖐 – mechanismus ověřen s falešným CLI (`integration/agents.test.ts`, `e2e/agents.spec.ts`: samostatná tmux relace na agenta, kořen projektu, argumenty z profilu, přerušení Esc, konec s kódem, znovu spustit, restart backendu). Detekce skutečných CLI ověřena (Claude Code 2.1.339, Codex 0.174.0). **Interaktivní práce se skutečným Claude Code a Codexem 🖐 ručně** (body 21–25 níže) |
+| Odpojení agenta nepřeruší tmux relaci; změny na disku se objeví v Exploreru a Git panelu | ✅ auto – odpojení klienta agenta (`integration/agents.test.ts`: proces běží dál, stav `detached`), změny zvenku v Exploreru, Git panelu (`e2e/git.spec.ts`) a v panelu agentů bez atribuce (`e2e/agents.spec.ts`). Se skutečným agentem 🖐 ručně |
 | Přepínání projektů nemíchá relace, editory, Git ani preview | ◐ relace, editorové záložky, úlohy, konfigurace, Výstup, náhled, Git status, porovnání a rozepsaná zpráva commitu jsou vázané na projekt; automatický test přepínání dvou projektů zatím chybí |
 | Velké množství výstupu nezpůsobí neomezený růst paměti | ✅ auto ◐ | flow control (ACK + pause/resume, limit fronty WS). Test `seq 1 200000`. Souborové změny: dávky s limitem 500 → `fs-resync` (integrace, 700 souborů). Zátěžový test velkého repozitáře ⏳ etapa 6 |
-| README: instalace, spuštění, konfigurace, potíže, bezpečnost, ukončení relací | ✅ (pro etapy 0–4) |
+| README: instalace, spuštění, konfigurace, potíže, bezpečnost, ukončení relací | ✅ (pro etapy 0–5) |
 
 ## Ruční kontrolní seznam (WSL + Windows)
 
@@ -58,3 +58,8 @@ Stav k 2026-12-08 (etapy 0–3 = MVP, etapa 4 – Git).
 18. Push/pull na skutečný remote (GitHub/GitLab) přes SSH i HTTPS. Bez přihlášení se má objevit dialog „Vyžaduje přihlášení“ a nabídnutý terminál s předvyplněným příkazem; po přihlášení v terminálu má akce z panelu projít.
 19. Spustit v terminálu `git checkout -b x` nebo nechat soubory změnit agentem: Git panel a stavová lišta se aktualizují bez ručního obnovení.
 20. Projekt na `/mnt/c/…` s repozitářem: status funguje (pomaleji), případná hláška o `safe.directory` je srozumitelná.
+21. Panel **AI agenti**: u Claude Code a Codex má být „✓ <verze>“. Pokud CLI chybí, má být „✕ nenainstalováno“ a spuštění nejde.
+22. Spustit **Claude Code** v projektu: v terminálu agenta se objeví jeho TUI (případně dotaz na důvěryhodnost složky a přihlášení – odpovídá se přímo v terminálu). Zadat úkol, který mění soubor; potvrzovací dotazy CLI se musí objevit jako obvykle (IDE je neobchází). Změněný soubor se objeví v Exploreru, v Gitu a v „Změny v projektu“.
+23. Během generování odpovědi kliknout **Přerušit**: Claude Code přeruší odpověď a běží dál. Totéž s **Codexem**.
+24. Zavřít kartu prohlížeče během práce agenta, otevřít znovu: agent pracoval dál, výstup je v terminálu. Restart backendu (`npm start`) agenta neukončí.
+25. Ukončit CLI (např. `/exit`): stav „proces skončil (kód 0)“, záznam ve Výstupu, **Znovu** spustí CLI ve stejné relaci. **Ukončit** s potvrzením relaci zruší.

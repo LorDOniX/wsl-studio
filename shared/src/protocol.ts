@@ -241,3 +241,16 @@ export const GitSwitchRequest = z.object({
   branch: GitBranchName,
   create: z.boolean().default(false),
 });
+
+/* ---------- AI agenti ---------- */
+
+export const AgentProfileId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/);
+
+export const StartAgentRequest = z.object({
+  profileId: AgentProfileId,
+  name: z.string().trim().min(1).max(60).optional(),
+});
+export type StartAgentRequest = z.infer<typeof StartAgentRequest>;
+
+/** Klávesy povolené pro „přerušit“ (tmux send-keys, ne doslovný text). */
+export const AgentInterruptKey = z.string().regex(/^(Escape|Enter|Tab|C-[a-z]|F([1-9]|1[0-2]))$/);

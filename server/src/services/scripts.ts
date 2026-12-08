@@ -58,12 +58,22 @@ export async function readProjectScripts(root: string): Promise<ProjectScripts> 
   return { hasPackageJson, error, packageManager: pm, packageManagerSource: source, scripts };
 }
 
+/** Shell pro `-lic 'exec "$0" "$@"'`: uživatelův, pokud je POSIX-kompatibilní (fish apod. → /bin/bash). */
+export function posixShell(shell: string): string {
+  return ['bash', 'zsh', 'sh', 'dash', 'ksh'].includes(basename(shell)) ? shell : '/bin/bash';
+}
+
+/** argv pro spuštění programu v login shellu uživatele (nvm, PATH) bez interpretace argumentů shellem. */
+export function loginShellCommand(shell: string, command: string, args: string[]): string[] {
+  return [posixShell(shell), '-lic', 'exec "$0" "$@"', command, ...args];
+}
+
 /**
  * argv pro spuštění skriptu v login shellu uživatele (kvůli nvm a PATH), bez interpretace
  * argumentů shellem: `bash -lic 'exec "$0" "$@"' npm run dev -- --port 5174`.
  */
 export function runCommand(shell: string, pm: PackageManager, script: string, args: string[]): string[] {
-  const sh = ['bash', 'zsh', 'sh', 'dash', 'ksh'].includes(basename(shell)) ? shell : '/bin/bash';
+  const sh = posixShell(shell);
   const pmArgs = pm === 'npm' ? ['npm', 'run', script, ...(args.length ? ['--', ...args] : [])] : [pm, 'run', script, ...args];
   return [sh, '-lic', 'exec "$0" "$@"', ...pmArgs];
 }

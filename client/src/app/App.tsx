@@ -41,6 +41,8 @@ import { PreviewPanel } from '../features/preview/PreviewPanel';
 import { OutputPanel } from '../features/output/OutputPanel';
 import { projectOutput } from '../features/run/run-store';
 import { GitView } from '../features/git/GitView';
+import { AgentsView } from '../features/agents/AgentsView';
+import { agentSessions, isAgentRunning } from '../features/agents/agents-store';
 import { gitChangeCount } from '../features/git/git-store';
 
 export function App() {
@@ -197,8 +199,11 @@ const RAIL: { id: Layout['activeView']; label: string; icon: typeof Files; ready
   { id: 'search', label: 'Hledání (Ctrl+P)', icon: Search, ready: true },
   { id: 'git', label: 'Git', icon: GitBranch, ready: true },
   { id: 'run', label: 'Spouštění a úlohy', icon: Play, ready: true },
-  { id: 'agents', label: 'AI agenti', icon: Bot, ready: false, stage: 'etapa 5' },
+  { id: 'agents', label: 'AI agenti', icon: Bot, ready: true },
 ];
+
+/** Běžící agenti aktivního projektu (badge v railu). */
+const runningAgents = () => agentSessions.value.filter((s) => s.projectId === activeProject.value?.id && isAgentRunning(s)).length;
 
 function ActivityRail() {
   const l = layout.value;
@@ -220,6 +225,11 @@ function ActivityRail() {
             }}
           >
             <Icon size={22} />
+            {item.id === 'agents' && runningAgents() > 0 && (
+              <span class="rail-badge agent" aria-label={`${runningAgents()} běžících agentů`}>
+                {runningAgents()}
+              </span>
+            )}
             {item.id === 'git' && gitChangeCount.value > 0 && (
               <span class="rail-badge" aria-label={`${gitChangeCount.value} změněných souborů`}>
                 {gitChangeCount.value > 999 ? '999+' : gitChangeCount.value}
@@ -235,7 +245,7 @@ function ActivityRail() {
 function SideBar() {
   const view = layout.value.activeView;
   return (
-    <aside class="sidebar">{view === 'search' ? <SearchView /> : view === 'run' ? <RunView /> : view === 'git' ? <GitView /> : <Explorer />}</aside>
+    <aside class="sidebar">{view === 'search' ? <SearchView /> : view === 'run' ? <RunView /> : view === 'git' ? <GitView /> : view === 'agents' ? <AgentsView /> : <Explorer />}</aside>
   );
 }
 

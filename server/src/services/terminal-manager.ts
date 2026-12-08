@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { homedir } from 'node:os';
+import { homedir, constants as osConstants } from 'node:os';
 import { basename, join } from 'node:path';
 import type { WebSocket, RawData } from 'ws';
 import { z } from 'zod';
@@ -31,6 +31,8 @@ const SessionRecord = z.object({
   createdAt: z.string(),
   exitCode: z.number().nullable(),
   exited: z.boolean(),
+  /** profil agenta (kind 'agent'); zároveň uložen v tmux volbě @wsls_profile */
+  profileId: z.string().nullable().default(null),
 });
 type SessionRecord = z.infer<typeof SessionRecord>;
 
@@ -42,6 +44,8 @@ const FLUSH_BYTES = 32 * 1024;
 /** Nad touto hodnotou ws.bufferedAmount je klient odpojen (relace běží dál). */
 const MAX_WS_BUFFERED = 8 * 1024 * 1024;
 const POLL_MS = 2000;
+const ALIVE_PANE = (): PaneState => ({ dead: false, code: null, signal: null });
+const SIGNAL_NAMES = new Map<number, string>(Object.entries(osConstants.signals).map(([name, num]) => [num, name]));
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 32;
 
@@ -75,9 +79,17 @@ interface Client {
   closed: boolean;
 }
 
+interface PaneState {
+  dead: boolean;
+  code: number | null;
+  signal: number | null;
+}
+
 interface LiveSession {
   rec: SessionRecord;
   live: boolean;
+  /** stav procesu v panelu (u run/agent relací s remain-on-exit může skončit dřív než relace) */
+  pane: PaneState;
   activityAt: number | null; // unix ms
   clients: Set<Client>;
   writer: Client | null;
@@ -112,7 +124,7 @@ export class TerminalManager extends EventEmitter {
   async init(): Promise<void> {
     const data = await readJson(this.file, SessionsFile, () => ({ schemaVersion: 1 as const, sessions: [] }));
     for (const rec of data.sessions) {
-      this.sessions.set(rec.id, { rec, live: false, activityAt: null, clients: new Set(), writer: null });
+      this.sessions.set(rec.id, { rec, live: false, pane: ALIVE_PANE(), activityAt: null, clients: new Set(), writer: null });
     }
     try {
       await this.tmux.version();
@@ -168,7 +180,10 @@ export class TerminalManager extends EventEmitter {
         dirty = true;
       }
       const activityJump = Math.abs((prevActivity ?? 0) - (s.activityAt ?? 0)) >= 10_000;
-      if (wasLive !== s.live || activityJump) this.emitSession(s);
+      const pane: PaneState = row ? { dead: row.paneDead, code: row.paneExitStatus, signal: row.paneExitSignal } : s.pane;
+      const paneChanged = pane.dead !== s.pane.dead || pane.code !== s.pane.code || pane.signal !== s.pane.signal;
+      s.pane = pane;
+      if (wasLive !== s.live || activityJump || paneChanged) this.emitSession(s);
       byName.delete(s.rec.tmuxName);
     }
 
@@ -186,8 +201,16 @@ export class TerminalManager extends EventEmitter {
         createdAt: new Date(row.createdAt * 1000).toISOString(),
         exitCode: null,
         exited: false,
+        profileId: kind === 'agent' && row.profile ? row.profile : null,
       };
-      const s: LiveSession = { rec, live: true, activityAt: row.activityAt * 1000, clients: new Set(), writer: null };
+      const s: LiveSession = {
+        rec,
+        live: true,
+        pane: { dead: row.paneDead, code: row.paneExitStatus, signal: row.paneExitSignal },
+        activityAt: row.activityAt * 1000,
+        clients: new Set(),
+        writer: null,
+      };
       this.sessions.set(rec.id, s);
       dirty = true;
       log.info('terminal', `Importována existující tmux relace ${row.name}`);
@@ -224,6 +247,10 @@ export class TerminalManager extends EventEmitter {
       state,
       exitCode: s.rec.exitCode,
       clients: s.clients.size,
+      profileId: s.rec.profileId,
+      processExited: s.live && s.pane.dead,
+      processExitCode: s.live && s.pane.dead ? s.pane.code : null,
+      processExitSignal: s.live && s.pane.dead && s.pane.signal ? (SIGNAL_NAMES.get(s.pane.signal) ?? String(s.pane.signal)) : null,
     };
   }
 
@@ -312,14 +339,45 @@ export class TerminalManager extends EventEmitter {
     return this.createSession(projectId, { kind: 'run', remainOnExit: true, ...opts });
   }
 
+  /**
+   * Relace pro AI agenta (CLI v login shellu). `remain-on-exit` ponechá výstup i po skončení CLI,
+   * aby bylo vidět proč skončilo. Profil se uloží i do tmux (@wsls_profile) – přežije ztrátu sessions.json.
+   */
+  async createAgentSession(
+    projectId: string,
+    opts: { name: string; cwd: string; command: string[]; profileId: string; cols?: number; rows?: number },
+  ): Promise<TerminalSessionInfo> {
+    this.requireTmux();
+    return this.createSession(projectId, { kind: 'agent', remainOnExit: true, ...opts });
+  }
+
   /** Znovu spustí příkaz v existující run relaci (panel musí být mrtvý). */
   async respawnRunSession(id: string, cwd: string, command: string[]): Promise<void> {
+    return this.respawnSession(id, 'run', cwd, command);
+  }
+
+  /** Znovu spustí příkaz v relaci úlohy/agenta, jejíž proces skončil (výstup se vymaže). */
+  async respawnSession(id: string, kind: 'run' | 'agent', cwd: string, command: string[]): Promise<void> {
     const s = this.getLive(id);
-    if (s.rec.kind !== 'run' || !s.live) throw new ApiError(409, 'SESSION_EXITED', 'Relace úlohy již neexistuje.');
+    if (s.rec.kind !== kind || !s.live) throw new ApiError(409, 'SESSION_EXITED', 'Relace již neexistuje.');
     this.requireTmux();
     await this.tmux.respawnPane(s.rec.tmuxName, cwd, command, { TERM_PROGRAM: 'wsl-studio' });
+    s.pane = ALIVE_PANE();
     s.activityAt = Date.now();
     this.emitSession(s);
+  }
+
+  /** Pošle pojmenované klávesy do živé relace (např. Esc pro přerušení agenta). */
+  async sendKeys(id: string, keys: string[]): Promise<void> {
+    const s = this.getLive(id);
+    if (!s.live) throw new ApiError(410, 'SESSION_EXITED', 'Relace již skončila.');
+    this.requireTmux();
+    await this.tmux.sendKeys(s.rec.tmuxName, keys);
+  }
+
+  /** Aktuální informace o relaci (bez dotazu na tmux). */
+  get(id: string): TerminalSessionInfo {
+    return this.info(this.getLive(id));
   }
 
   /** tmux název živé relace (pro run manager), nebo null. */
@@ -330,7 +388,16 @@ export class TerminalManager extends EventEmitter {
 
   private async createSession(
     projectId: string,
-    o: { kind: SessionKind; name: string; cwd: string; cols?: number; rows?: number; command: string[]; remainOnExit: boolean },
+    o: {
+      kind: SessionKind;
+      name: string;
+      cwd: string;
+      cols?: number;
+      rows?: number;
+      command: string[];
+      remainOnExit: boolean;
+      profileId?: string;
+    },
   ): Promise<TerminalSessionInfo> {
     const liveAll = [...this.sessions.values()].filter((s) => s.live);
     const liveProject = liveAll.filter((s) => s.rec.projectId === projectId);
@@ -350,7 +417,10 @@ export class TerminalManager extends EventEmitter {
       createdAt: new Date().toISOString(),
       exitCode: null,
       exited: false,
+      profileId: o.profileId ?? null,
     };
+    const userOptions: Record<string, string> = { '@wsls_id': id, '@wsls_project': projectId, '@wsls_kind': o.kind };
+    if (o.profileId) userOptions['@wsls_profile'] = o.profileId;
     try {
       await this.tmux.newSession({
         name: rec.tmuxName,
@@ -358,7 +428,7 @@ export class TerminalManager extends EventEmitter {
         cols: o.cols ?? DEFAULT_COLS,
         rows: o.rows ?? DEFAULT_ROWS,
         command: o.command,
-        userOptions: { '@wsls_id': id, '@wsls_project': projectId, '@wsls_kind': o.kind },
+        userOptions,
         env: { TERM_PROGRAM: 'wsl-studio' },
         remainOnExit: o.remainOnExit,
       });
@@ -366,7 +436,7 @@ export class TerminalManager extends EventEmitter {
       const msg = err instanceof TmuxError ? err.message : (err as Error).message;
       throw new ApiError(500, 'INTERNAL', `Relaci se nepodařilo vytvořit: ${msg}`);
     }
-    const s: LiveSession = { rec, live: true, activityAt: Date.now(), clients: new Set(), writer: null };
+    const s: LiveSession = { rec, live: true, pane: ALIVE_PANE(), activityAt: Date.now(), clients: new Set(), writer: null };
     this.sessions.set(id, s);
     this.persist();
     log.info('terminal', `Vytvořena relace ${rec.tmuxName} (${o.kind}: ${o.name}) v projektu ${projectId}`);

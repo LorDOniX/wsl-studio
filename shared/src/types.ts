@@ -36,6 +36,12 @@ export interface TerminalSessionInfo {
   state: SessionState;
   exitCode: number | null;
   clients: number;
+  /** profil agenta (jen kind 'agent') */
+  profileId: string | null;
+  /** proces v relaci skončil, relace zůstává s výstupem (run/agent mají remain-on-exit) */
+  processExited: boolean;
+  processExitCode: number | null;
+  processExitSignal: string | null;
 }
 
 export interface ToolStatus {
@@ -192,7 +198,7 @@ export interface OutputEntry {
   ts: string;
   projectId: string;
   level: OutputLevel;
-  source: 'run' | 'git';
+  source: 'run' | 'git' | 'agent';
   message: string;
   runId?: string;
 }
@@ -281,4 +287,24 @@ export interface GitOpResult {
   output: string;
   /** u commitu krátký hash */
   commit?: string;
+}
+
+/* ---------------- AI agenti ---------------- */
+
+export interface AgentProfileInfo {
+  id: string;
+  label: string;
+  command: string;
+  args: string[];
+  /** klávesy pro „přerušit“ (tmux názvy, např. Escape) */
+  interruptKeys: string[];
+  availability: {
+    state: 'available' | 'missing' | 'error' | 'unknown';
+    /** první řádek výstupu `--version` */
+    version: string | null;
+    /** cesta nalezená přes `command -v` v login shellu */
+    path: string | null;
+    error: string | null;
+    checkedAt: string | null;
+  };
 }

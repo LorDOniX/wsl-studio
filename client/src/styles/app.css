@@ -550,3 +550,16 @@ select.input { height: 30px; }
 .git-diff-note { padding: 4px 12px; border-bottom: 1px solid var(--border); }
 .git-diff .diff-header { gap: 6px; justify-content: flex-start; }
 .git-diff .diff-header > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- etapa 5: AI agenti ---------- */
+.agents-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.agents-scroll { flex: 1; overflow: auto; padding-bottom: 12px; }
+.agents-note { margin: 2px 12px 6px; display: flex; align-items: center; gap: 6px; }
+.agents-note > svg { flex-shrink: 0; }
+.agent-item { align-items: flex-start; }
+.agent-item .state-dot { margin-top: 2px; }
+.agent-item .run-name { display: flex; align-items: center; gap: 4px; }
+.rail-badge.agent { background: var(--green); color: #0d1f14; }
+.agent-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; cursor: default; }
+.agent-actions .btn { gap: 4px; }
+.agent-actions .btn.danger:hover { color: var(--error); border-color: var(--error); }

@@ -30,6 +30,8 @@ import { registerRunRoutes } from './routes/runs.js';
 import { OutputLog } from './services/output-log.js';
 import { GitService } from './services/git-service.js';
 import { registerGitRoutes } from './routes/git.js';
+import { AgentManager } from './services/agent-manager.js';
+import { registerAgentRoutes } from './routes/agents.js';
 
 export const SERVER_VERSION = '0.1.0';
 
@@ -54,6 +56,7 @@ export interface AppContext {
   runs: RunManager;
   output: OutputLog;
   git: GitService;
+  agents: AgentManager;
 }
 
 export interface App {
@@ -130,11 +133,13 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
     reservedPorts: [...new Set([config.port, ...config.publicPorts])],
     output,
   });
-  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher, runs, output, git };
+  const agents = new AgentManager(terminals, projects, output, { shell: config.shell, profiles: config.file.agentProfiles });
+  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher, runs, output, git, agents };
 
   terminals.on('session', (session) => events.broadcast({ type: 'session', session }));
   terminals.on('removed', ({ sessionId, projectId }) => events.broadcast({ type: 'session-removed', sessionId, projectId }));
   await terminals.init();
+  await agents.init();
   runs.on('run', (run) => events.broadcast({ type: 'run', run }));
   runs.on('removed', ({ runId, projectId }) => events.broadcast({ type: 'run-removed', runId, projectId }));
   runs.on('configs', (projectId: string, configs) => events.broadcastProject(projectId, { type: 'run-configs', projectId, configs }));
@@ -230,6 +235,7 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   registerFileRoutes(fastify, ctx);
   registerRunRoutes(fastify, ctx);
   registerGitRoutes(fastify, ctx);
+  registerAgentRoutes(fastify, ctx);
 
   const staticDir = config.staticDir;
   if (staticDir && existsSync(join(staticDir, 'index.html'))) {

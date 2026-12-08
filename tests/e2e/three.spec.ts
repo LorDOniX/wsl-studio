@@ -51,6 +51,8 @@ test.describe('ukázka examples/three-terrain v náhledu', () => {
       { pid, port },
     );
     await page.reload();
+    // bez načtené konfigurace by tlačítko jen otevřelo výběr úlohy
+    await expect(page.locator('.run-btn')).toContainText('dev');
     await page.locator('.run-btn').click();
 
     const stats = page.locator('.stats-grid');

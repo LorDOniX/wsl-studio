@@ -29,7 +29,26 @@ set -ga terminal-overrides ",xterm*:smcup@:rmcup@"
 
 /** Proměnné prostředí, které se do shellů v relacích nepropouštějí. */
 const ENV_DENY_PREFIXES = ['npm_', 'WSL_STUDIO_', 'VITE_', 'VITEST', 'TSX_'];
-const ENV_DENY_EXACT = new Set(['INIT_CWD', 'NODE_ENV', 'NODE_OPTIONS', 'PORT', 'TMUX', 'TMUX_PANE', 'NODE_PATH', 'COLOR']);
+const ENV_DENY_EXACT = new Set([
+  'INIT_CWD',
+  'NODE_ENV',
+  'NODE_OPTIONS',
+  'PORT',
+  'TMUX',
+  'TMUX_PANE',
+  'NODE_PATH',
+  'COLOR',
+  // Backend spuštěný z relace Claude Code by jinak předal její identitu (a token kanálu) všem terminálům
+  // a agentům v IDE – Claude Code by se pak choval jako vnořená relace.
+  'CLAUDECODE',
+  'CLAUDE_PID',
+  'CLAUDE_EFFORT',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_EXECPATH',
+  'CLAUDE_CODE_SSE_PORT',
+  'CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS',
+]);
+const ENV_DENY_SESSION_PREFIXES = ['CLAUDE_CODE_SESSION_', 'CLAUDE_CODE_CHILD_', 'CLAUDE_CODE_MESSAGING_'];
 
 /** Sanitizované prostředí pro tmux server a klienty. */
 export function sanitizedEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -38,6 +57,7 @@ export function sanitizedEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Proc
     if (v === undefined) continue;
     if (ENV_DENY_EXACT.has(k)) continue;
     if (ENV_DENY_PREFIXES.some((p) => k.startsWith(p))) continue;
+    if (ENV_DENY_SESSION_PREFIXES.some((p) => k.startsWith(p))) continue;
     env[k] = v;
   }
   return env;
@@ -51,6 +71,11 @@ export interface TmuxSessionRow {
   createdAt: number; // unix s
   activityAt: number; // unix s
   attachedClients: number;
+  profile: string;
+  /** proces v (aktivním) panelu skončil – u remain-on-exit relací */
+  paneDead: boolean;
+  paneExitStatus: number | null;
+  paneExitSignal: number | null;
 }
 
 export interface NewSessionOptions {
@@ -151,6 +176,10 @@ export class Tmux {
       '#{session_created}',
       '#{session_activity}',
       '#{session_attached}',
+      '#{@wsls_profile}',
+      '#{pane_dead}',
+      '#{pane_dead_status}',
+      '#{pane_dead_signal}',
     ].join('\t');
     let out: string;
     try {
@@ -162,8 +191,19 @@ export class Tmux {
     const rows: TmuxSessionRow[] = [];
     for (const line of out.split('\n')) {
       if (!line) continue;
-      const [name = '', wslsId = '', projectId = '', kind = '', created = '0', activity = '0', attached = '0'] =
-        line.split('\t');
+      const [
+        name = '',
+        wslsId = '',
+        projectId = '',
+        kind = '',
+        created = '0',
+        activity = '0',
+        attached = '0',
+        profile = '',
+        dead = '0',
+        deadStatus = '',
+        deadSignal = '',
+      ] = line.split('\t');
       if (!SESSION_NAME_RE.test(name)) continue;
       rows.push({
         name,
@@ -173,6 +213,10 @@ export class Tmux {
         createdAt: Number(created) || 0,
         activityAt: Number(activity) || 0,
         attachedClients: Number(attached) || 0,
+        profile,
+        paneDead: dead === '1',
+        paneExitStatus: deadStatus === '' ? null : Number(deadStatus),
+        paneExitSignal: deadSignal === '' ? null : Number(deadSignal),
       });
     }
     return rows;
@@ -254,6 +298,12 @@ export class Tmux {
   /** Pošle klávesu do panelu jako skutečný vstup TTY (např. C-c → SIGINT popředí). */
   async sendKey(name: string, key: 'C-c'): Promise<void> {
     await this.run(['send-keys', '-t', `=${name}:`, key]);
+  }
+
+  /** Pošle pojmenované klávesy (např. Escape) jako vstup TTY. Názvy ověřuje volající (allowlist). */
+  async sendKeys(name: string, keys: string[]): Promise<void> {
+    if (!keys.length) return;
+    await this.run(['send-keys', '-t', `=${name}:`, ...keys]);
   }
 
   /** Vepíše text do panelu jako vstup z klávesnice (doslovně, bez Enter). */

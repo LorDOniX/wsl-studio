@@ -23,6 +23,11 @@ import { TerminalView } from './TerminalView';
 
 /** Stav relace vždy symbolem i textem (ne jen barvou). */
 export function sessionStateLabel(s: TerminalSessionInfo): { symbol: string; text: string; cls: string } {
+  // Úloha/agent: proces skončil, relace zůstává s výstupem (remain-on-exit).
+  if (s.processExited && (s.state === 'attached' || s.state === 'detached')) {
+    const how = s.processExitSignal ? `signál ${s.processExitSignal}` : s.processExitCode !== null ? `kód ${s.processExitCode}` : '';
+    return { symbol: '■', text: `proces skončil${how ? ` (${how})` : ''}`, cls: s.processExitCode === 0 ? 'idle' : 'warn' };
+  }
   switch (s.state) {
     case 'attached':
       return { symbol: '●', text: s.clients > 1 ? `připojeno (${s.clients})` : 'připojeno', cls: 'ok' };

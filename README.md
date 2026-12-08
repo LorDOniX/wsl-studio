@@ -1,6 +1,6 @@
 # WSL Studio
 
-Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeči ve Windows na `localhost`. Pracuje se skutečnými soubory a procesy WSL; terminály jsou skutečné Linuxové PTY v relacích `tmux`, které přežijí reload stránky, zavření prohlížeče i restart backendu. Dev server projektu (např. Vite) se spouští jako úloha v tmux a jeho výstup se zobrazuje v náhledu vedle editoru. Git panel ukazuje skutečný stav repozitáře (status, diff, stage, commit, větve, pull/push).
+Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeči ve Windows na `localhost`. Pracuje se skutečnými soubory a procesy WSL; terminály jsou skutečné Linuxové PTY v relacích `tmux`, které přežijí reload stránky, zavření prohlížeče i restart backendu. Dev server projektu (např. Vite) se spouští jako úloha v tmux a jeho výstup se zobrazuje v náhledu vedle editoru. Git panel ukazuje skutečný stav repozitáře (status, diff, stage, commit, větve, pull/push). AI agenti (Claude Code, Codex) běží jako skutečná CLI ve vlastních tmux relacích v kořeni projektu.
 
 - Zadání: [`docs/WSL-Studio-zadani.md`](docs/WSL-Studio-zadani.md), vizuální předloha [`docs/WSL-Studio-vizualizace.png`](docs/WSL-Studio-vizualizace.png)
 - Návrh implementace: [`docs/navrh-implementace.md`](docs/navrh-implementace.md)
@@ -16,10 +16,10 @@ Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeč
 | 2 – Soubory/editor | Explorer, Monaco, watcher, konflikty, hledání názvů souborů (Ctrl+P), Problémy | **hotovo** |
 | 3 – Run/preview | npm skripty a konfigurace úloh, Stop jen stromu úlohy, náhled v iframe, HMR, bridge statistik, panel Výstup, ukázka `examples/three-terrain` | **hotovo** (= MVP) |
 | 4 – Git | status, diff (Monaco DiffEditor), stage/unstage, commit, větve, fetch/pull/push, dekorace Exploreru, změny zvenku automaticky | **hotovo** |
-| 5 – Agenti | Codex, Claude Code | čeká |
+| 5 – Agenti | profily Claude Code / Codex z konfigurace, detekce CLI, agent v samostatné tmux relaci, přerušení (Esc), znovu spustit, ukončení, změny v projektu bez atribuce | **hotovo** (ověřeno s testovacím CLI; skutečné Claude Code a Codex ověřit ručně) |
 | 6 – Stabilizace | fulltextové hledání, Výstup, zátěž | čeká |
 
-Etapy 0–3 tvoří MVP. Ovládací prvky dalších etap (Agenti, Ladění) jsou v UI vidět podle mockupu, ale jsou neaktivní a tooltip uvádí, ve které etapě přibudou.
+Etapy 0–3 tvoří MVP. Ovládací prvky další etapy (Ladění) jsou v UI vidět podle mockupu, ale jsou neaktivní a tooltip uvádí, ve které etapě přibudou.
 
 ## Požadavky
 
@@ -84,6 +84,10 @@ Ctrl+C na `npm start` / `npm run dev` ukončí jen backend. Terminálové relace
     "hide": [".git", ".DS_Store", "Thumbs.db"],
     "exclude": ["node_modules", "dist", "build", "coverage", ".cache", ".next", ".nuxt", ".turbo", ".vite", ".parcel-cache", "__pycache__", ".venv"]
   },
+  "agentProfiles": [
+    { "id": "claude", "label": "Claude Code", "command": "claude", "args": [], "versionArgs": ["--version"], "interruptKeys": ["Escape"] },
+    { "id": "codex", "label": "Codex", "command": "codex", "args": [], "versionArgs": ["--version"], "interruptKeys": ["Escape"] }
+  ],
   "limits": { "maxSessionsPerProject": 20, "maxSessionsTotal": 60, "maxClientsPerSession": 4 }
 }
 ```
@@ -93,6 +97,7 @@ Ctrl+C na `npm start` / `npm run dev` ukončí jen backend. Terminálové relace
 - `files.hide` – položky, které Explorer vůbec nezobrazí.
 - `files.exclude` – položky, které Explorer zobrazí (zašedle), ale nesleduje je watcher a nehledá v nich Ctrl+P. Vzor bez `/` (např. `dist`) platí pro název kdekoli ve stromu, vzor s `/` (např. `packages/x/out`) pro cestu od kořene projektu. Syntaxe glob (picomatch).
 - `files.maxTextBytes` – větší soubory se v editoru neotevřou (zobrazí se jen informace).
+- `agentProfiles` – jediný zdroj profilů AI agentů (přes UI ani API je nejde přidat ani změnit). `command` je název příkazu nebo absolutní cesta (hledá se v login shellu), `args` pevné argumenty (např. `["--model", "…"]`), `versionArgs` argumenty pro kontrolu dostupnosti, `interruptKeys` klávesy tlačítka *Přerušit* (`Escape`, `Enter`, `Tab`, `C-<písmeno>`, `F1`–`F12`). Chybí-li klíč v souboru (starší konfigurace), použijí se výchozí profily výše.
 - Po změně konfigurace restartuj backend.
 
 Stav (`~/.local/state/wsl-studio/`, adresář `0700`, soubory `0600`) obsahuje `projects.json`, `sessions.json`, `runs.json` (konfigurace a běhy úloh), `auth.json` (jen SHA-256 hashe session), `bootstrap.json`, `bootstrap-url` a vygenerovaný `tmux.conf`.
@@ -148,6 +153,20 @@ cd examples/three-terrain && npm install
 
 V IDE přidej projekt `wsl-studio/examples/three-terrain` (repo leží v `~/projekty`), v ▶ spusť `dev`, v „Spravovat úlohy…“ nastav port náhledu **5174** (nebo klikni „Použít pro náhled“), a pak uprav třeba `COLORS` v `src/terrain.ts` a ulož.
 
+## AI agenti
+
+Panel **AI agenti** (ikona robota v levé liště; zelené číslo = počet běžících agentů v projektu) spouští skutečná CLI agentů. IDE neemuluje jejich chat, nečte jejich přihlašovací údaje a jejich výstup nijak nevykládá.
+
+- **Profily** jsou jen z `config.json` (`agentProfiles`, výchozí Claude Code a Codex). U každého profilu je vidět, jestli je CLI dostupné: kontrola spustí v login shellu `command -v <cli>` a `<cli> --version` (výsledek se pamatuje 60 s, ⟳ zkontroluje znovu). Nedostupný profil spustit nejde.
+- **Spuštění** (▷ u profilu nebo **+** → dialog s profilem, projektem a názvem) vytvoří samostatnou tmux relaci typu agent: CLI běží v login shellu (nvm, `~/.local/bin`…) v kořeni projektu, s tvým přihlášením a nastavením CLI. Terminál agenta se otevře ve spodním panelu jako ostatní relace (ikona robota) a přežije reload, zavření prohlížeče i restart backendu.
+- **Potvrzování a sandbox** řeší samo CLI – IDE nepřidává žádné přepínače typu „přeskočit potvrzení“ a odpovídáš přímo v terminálu agenta.
+- **Přerušit** pošle klávesy z profilu (výchozí Esc – Claude Code i Codex tím přeruší rozpracovanou odpověď, CLI běží dál). **Pauza** se záměrně neimplementuje.
+- **Odpojit** zavře jen okno terminálu, agent pracuje dál. **Ukončit** (s potvrzením) zabije relaci včetně CLI a procesů, které spustilo.
+- **Konec CLI:** relace zůstane otevřená s posledním výstupem, stav ukazuje „proces skončil (kód N)“, Výstup to zaznamená a tlačítko **Znovu** spustí CLI ve stejné relaci.
+- **Stavy** jsou jen skutečné stavy relace a procesu (připojeno/odpojeno, běží/skončil s kódem, poslední aktivita výstupu). Stavy jako „přemýšlí“ nebo „čeká na schválení“ IDE neodvozuje.
+- **Změny v projektu:** panel ukazuje počet necommitnutých změn z Gitu (odkaz do panelu Git) a soubory změněné od otevření okna (watcher). Změny se **nepřiřazují** konkrétnímu agentovi, protože IDE nemá spolehlivý údaj, kdo soubor změnil. Běží-li v projektu víc agentů, panel upozorní, že sdílejí pracovní strom a mohou si přepisovat změny (pro izolaci použij vlastní `git worktree` a projekt v něm).
+- Události agentů (spuštění, konec s kódem, ukončení) jsou ve spodní záložce **Výstup**.
+
 ## Git
 
 Git panel je v levé liště (ikona větve, s počtem změněných souborů) a zároveň ve spodní záložce **Git**. Pracuje s git CLI ve WSL nad skutečným repozitářem projektu; nic se necommituje ani nepushuje samo.
@@ -196,7 +215,8 @@ Webový terminál má plná oprávnění tvého WSL uživatele, včetně příst
 - **Úlohy:** spouští se jen skript, který v `package.json` skutečně existuje, a argumenty jdou jako samostatné položky (žádné skládání shellového řetězce).
 - **Git:** `spawn('git', [...])` bez shellu, cesty přes stdin (NUL) a doslovné pathspecy, cesty mimo projekt a do `.git` se odmítnou, název větve se ověří (`git check-ref-format --branch`, nesmí začínat `-`). Žádné destruktivní operace. Přihlašovací údaje IDE nikdy nepřijímá; proměnné jako `GIT_DIR` nebo `GIT_ASKPASS` z prostředí backendu se gitu nepředávají.
 - **Procesy:** spouštějí se výhradně jako `execFile`/`spawn` s polem argumentů a bez shellu. Neexistuje žádný obecný `exec` endpoint.
-- **Prostředí:** shell v relacích nedostane proměnné backendu (`npm_*`, `WSL_STUDIO_*`, `NODE_OPTIONS`…). Tokeny ani prostředí se nelogují.
+- **Prostředí:** shell v relacích nedostane proměnné backendu (`npm_*`, `WSL_STUDIO_*`, `NODE_OPTIONS`…) ani proměnné rodičovské relace Claude Code (`CLAUDECODE`, `CLAUDE_CODE_SESSION_*`…, kdyby byl backend spuštěný z ní). Tokeny ani prostředí se nelogují.
+- **Agenti:** spustit jde jen profil z `config.json` (API přijímá jen ID profilu, ne příkaz), příkaz a argumenty jdou jako samostatné položky. IDE nepřidává přepínače obcházející sandbox nebo potvrzení CLI a nekopíruje ani nečte tokeny agentů – CLI si je čte samo ze svých souborů.
 - **Root:** backend odmítne start pod rootem.
 
 Známá omezení:
@@ -231,20 +251,24 @@ Známá omezení:
 | Git: „s repozitářem právě pracuje jiný proces (index.lock)“ | Běží jiný git (agent, terminál)? Počkej. Pokud ne, smaž `.git/index.lock` ručně. |
 | Git: odmítá repozitář „dubious ownership“ | Repozitář patří jinému uživateli (typicky `/mnt/c`). `git config --global --add safe.directory <cesta>` |
 | Git: pull hlásí, že fast-forward není možný | Lokální a vzdálená větev se rozešly. Sluč nebo rebasuj ručně v terminálu (`git pull --rebase` nebo `git merge`). |
+| Agent: „není nainstalován – příkaz nebyl v login shellu nalezen“ | CLI musí být v `PATH` login shellu (`bash -lic 'command -v claude'`). Instalace přes nvm: ověř `nvm alias default` (globální balíčky jsou per verze Node), případně dej do `command` absolutní cestu. Pak ⟳ v panelu. |
+| Agent: „! chyba“ u profilu | `<cli> --version` skončil chybou nebo nedoběhl do 10 s – text chyby je v tooltipu. Spusť příkaz v terminálu. |
+| Agent se hned ukončí | Poslední výstup zůstane v jeho terminálu (např. chybějící přihlášení – přihlas se v terminálu agenta nebo v běžném terminálu, `claude` / `codex login`) a pak **Znovu**. |
 | Relace zmizely | Neběží tmux server: po `wsl --shutdown`, restartu Windows nebo `tmux kill-server` se relace neobnoví (jde o záměrné omezení). |
 
 ## Ověřené verze (2026-12-08)
 
 Node.js 24.2.0, npm 12.2.3, tmux 3.4, git 2.43.0 (vyžadováno ≥ 2.26 kvůli `--pathspec-from-file`), ripgrep 14.1.1, Ubuntu 24.04.5.
 Balíčky: monaco-editor 0.58.0, chokidar 5.0.0, picomatch 4.0.7, fastify 5.12.8, @fastify/static 11.0.0, ws 8.23.1, node-pty 1.1.0, zod 4.6.7, preact 10.29.8, @preact/signals 2.11.4, @xterm/xterm 6.0.0 (addon-fit 0.11.0, addon-unicode11 0.9.0, addon-web-links 0.12.0, addon-webgl 0.19.0), lucide-preact 1.88.0, vite 8.4.1, typescript 5.9.3, tsx 4.23.15, vitest 5.1.2, @playwright/test 1.64.0.
+AI agenti: detekce dostupnosti a verze ověřena s Claude Code 2.1.339 a Codex 0.174.0 (interaktivní práce s nimi zatím jen ručně, viz `docs/acceptance.md`).
 Ukázka `examples/three-terrain`: three 0.187.0, @types/three 0.187.0, vite 8.4.1, typescript 5.9.3.
 
 ## Struktura
 
 ```text
 shared/   sdílené typy, zod schémata protokolu, kódy chyb, normalizace cest
-server/   Fastify + ws backend (auth, projekty, tmux, terminal manager, soubory, watcher, hledání, úlohy, náhled, Git, události)
-client/   Preact UI (layout, xterm.js terminály, Explorer, Monaco editor, hledání, Problémy, úlohy, náhled, Výstup, Git)
+server/   Fastify + ws backend (auth, projekty, tmux, terminal manager, soubory, watcher, hledání, úlohy, náhled, Git, agenti, události)
+client/   Preact UI (layout, xterm.js terminály, Explorer, Monaco editor, hledání, Problémy, úlohy, náhled, Výstup, Git, AI agenti)
 examples/ three-terrain – samostatný ukázkový projekt Vite + Three.js s bridgem
 scripts/  dev / token / sessions
 tests/    unit, integration (reálný tmux/PTY), e2e (Playwright)

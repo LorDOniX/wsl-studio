@@ -32,14 +32,14 @@ export interface E2EServer {
 const root = resolve(import.meta.dirname, '../..');
 
 /** Spustí produkční server s dočasnou konfigurací a vlastním tmux socketem. */
-export async function startServer(): Promise<E2EServer> {
+export async function startServer(opts: { config?: Record<string, unknown> } = {}): Promise<E2EServer> {
   const dir = await mkdtemp(join(tmpdir(), 'wsls-e2e-'));
   const projectsRoot = join(dir, 'projects');
   await mkdir(join(projectsRoot, 'e2e-projekt'), { recursive: true });
   await mkdir(join(dir, 'config'), { recursive: true });
   await writeFile(
     join(dir, 'config', 'config.json'),
-    JSON.stringify({ schemaVersion: 1, projectRoots: [projectsRoot], shell: '/bin/bash' }),
+    JSON.stringify({ schemaVersion: 1, projectRoots: [projectsRoot], shell: '/bin/bash', ...opts.config }),
   );
   const port = await freePort();
   const tmuxSocket = `wsls-e2e-${process.pid}`;

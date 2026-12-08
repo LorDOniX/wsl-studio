@@ -20,7 +20,7 @@ export function Welcome() {
         <h2>WSL Studio</h2>
         <p class="muted">
           Otevři soubor v Průzkumníku (vlevo) nebo přes hledání (Ctrl+P). Terminály jsou ve spodním panelu.
-          Dev server spustíš tlačítkem ▶ v horní liště, náhled se zobrazí vpravo. Změny v Gitu najdeš v levé liště (ikona větve). AI agenti přibudou v další etapě.
+          Dev server spustíš tlačítkem ▶ v horní liště, náhled se zobrazí vpravo. Změny v Gitu najdeš v levé liště (ikona větve), AI agenty (Claude Code, Codex) pod ikonou robota.
         </p>
         <div class="welcome-cols">
           <div>

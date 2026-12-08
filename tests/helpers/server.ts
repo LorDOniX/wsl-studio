@@ -35,7 +35,7 @@ export interface TestEnv {
   cleanup(): Promise<void>;
 }
 
-export async function startTestServer(opts: { login?: boolean } = {}): Promise<TestEnv> {
+export async function startTestServer(opts: { login?: boolean; config?: Record<string, unknown> } = {}): Promise<TestEnv> {
   const dir = await mkdtemp(join(tmpdir(), 'wsls-test-'));
   const projectsRoot = join(dir, 'projects');
   const stateDir = join(dir, 'state');
@@ -44,7 +44,7 @@ export async function startTestServer(opts: { login?: boolean } = {}): Promise<T
   await mkdir(configDir, { recursive: true });
   await writeFile(
     join(configDir, 'config.json'),
-    JSON.stringify({ schemaVersion: 1, projectRoots: [projectsRoot], shell: '/bin/bash' }),
+    JSON.stringify({ schemaVersion: 1, projectRoots: [projectsRoot], shell: '/bin/bash', ...opts.config }),
   );
   const tmuxSocket = `wsls-test-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
   const port = await freePort();
