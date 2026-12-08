@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { ZodError } from 'zod';
 import type { RuntimeConfig } from './config.js';
 import { ApiError } from './errors.js';
-import { log } from './log.js';
+import { log, onLog } from './log.js';
 import { createOriginPolicy, type OriginPolicy } from './security/origin-policy.js';
 import { AuthService, cookieName, issueBootstrapToken, parseCookies } from './security/auth.js';
 import { securityHeaders } from './security/headers.js';
@@ -32,6 +32,8 @@ import { GitService } from './services/git-service.js';
 import { registerGitRoutes } from './routes/git.js';
 import { AgentManager } from './services/agent-manager.js';
 import { registerAgentRoutes } from './routes/agents.js';
+import { registerProblemRoutes } from './routes/problems.js';
+import { TscService } from './services/tsc-service.js';
 
 export const SERVER_VERSION = '0.1.0';
 
@@ -57,6 +59,7 @@ export interface AppContext {
   output: OutputLog;
   git: GitService;
   agents: AgentManager;
+  tsc: TscService;
 }
 
 export interface App {
@@ -134,7 +137,8 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
     output,
   });
   const agents = new AgentManager(terminals, projects, output, { shell: config.shell, profiles: config.file.agentProfiles });
-  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher, runs, output, git, agents };
+  const tsc = new TscService(projects, output);
+  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher, runs, output, git, agents, tsc };
 
   terminals.on('session', (session) => events.broadcast({ type: 'session', session }));
   terminals.on('removed', ({ sessionId, projectId }) => events.broadcast({ type: 'session-removed', sessionId, projectId }));
@@ -145,6 +149,18 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   runs.on('configs', (projectId: string, configs) => events.broadcastProject(projectId, { type: 'run-configs', projectId, configs }));
   output.on('output', (entry) => events.broadcastProject(entry.projectId, { type: 'output', entry }));
   git.on('changed', (projectId: string) => events.broadcastProject(projectId, { type: 'git-changed', projectId }));
+  tsc.on('run', (projectId: string, run) => events.broadcastProject(projectId, { type: 'tsc', projectId, run }));
+  // Log backendu do panelu Výstup (všem oknům). Ochrana proti zacyklení, kdyby odeslání samo logovalo.
+  let inLog = false;
+  const offLog = onLog((entry) => {
+    if (inLog || entry.level === 'debug') return;
+    inLog = true;
+    try {
+      events.broadcast({ type: 'backend-log', entry });
+    } finally {
+      inLog = false;
+    }
+  });
   await runs.init();
 
   const fastify = Fastify({
@@ -236,6 +252,7 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   registerRunRoutes(fastify, ctx);
   registerGitRoutes(fastify, ctx);
   registerAgentRoutes(fastify, ctx);
+  registerProblemRoutes(fastify, ctx);
 
   const staticDir = config.staticDir;
   if (staticDir && existsSync(join(staticDir, 'index.html'))) {
@@ -266,6 +283,8 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
       return (fastify.server.address() as AddressInfo).port;
     },
     async close() {
+      offLog();
+      tsc.closeAll();
       events.closeAll();
       runs.close();
       await runs.flush();

@@ -22,6 +22,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "npm run build && playwright test",
+    "test:stress": "npm run build && vitest run -c vitest.stress.config.ts",
     "test:all": "npm test && npm run test:e2e"
   },
   "devDependencies": {

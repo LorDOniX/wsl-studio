@@ -563,3 +563,44 @@ select.input { height: 30px; }
 .agent-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; cursor: default; }
 .agent-actions .btn { gap: 4px; }
 .agent-actions .btn.danger:hover { color: var(--error); border-color: var(--error); }
+
+/* ---------- etapa 6: hledání v obsahu, Problémy (tsc), Výstup ---------- */
+.search-header .segmented { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.segmented button { height: 22px; padding: 0 8px; font-size: 11px; background: transparent; border: none; color: var(--text-dim); cursor: pointer; }
+.segmented button + button { border-left: 1px solid var(--border); }
+.segmented button.active { background: var(--accent-dim); color: var(--text); }
+.search-input-wrap { position: relative; }
+.search-input-wrap .input { padding-right: 78px; }
+.search-toggles { position: absolute; right: 3px; top: 3px; display: flex; gap: 1px; }
+.search-toggle { width: 24px; height: 22px; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: 1px solid transparent; border-radius: 3px; color: var(--text-dim); cursor: pointer; }
+.search-toggle:hover { background: var(--hover); color: var(--text); }
+.search-toggle.on { background: var(--accent-dim); border-color: var(--accent); color: var(--text); }
+.search-row { display: flex; align-items: center; gap: 2px; }
+.search-row .link-btn { display: inline-flex; align-items: center; gap: 4px; color: var(--text-dim); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.search-row .link-btn:hover { color: var(--text); }
+.small-input { height: 24px; font-size: 12px; }
+.search-summary .stale { opacity: 0.6; }
+.pre-wrap { white-space: pre-wrap; font-family: var(--font-mono); font-size: 11px; }
+.content-results { padding-bottom: 12px; }
+.content-file-head .count-badge { margin-left: auto; background: var(--hover); color: var(--text-dim); }
+.content-file-head .search-dir { flex: 1; min-width: 0; }
+.content-match { padding-left: 26px; gap: 8px; }
+.content-line { color: var(--text-dim); font-size: 11px; min-width: 24px; text-align: right; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.content-text { font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.content-text mark { background: #e5b45e40; color: var(--text); border-radius: 2px; font-weight: 400; }
+.problems-scroll { flex: 1; overflow: auto; min-height: 0; padding-bottom: 8px; }
+.problems .problem-list { overflow: visible; flex: none; }
+.problems-toolbar { display: flex; align-items: center; gap: 8px; padding: 4px 12px 6px; flex-wrap: wrap; }
+.problems-toolbar .btn { gap: 4px; }
+.tsc-config { width: auto; max-width: 280px; }
+.tsc-status { min-width: 0; }
+.problem-code { flex-shrink: 0; }
+.problem-item.no-open { cursor: default; }
+.tsc-failure { margin: 4px 12px; padding: 6px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; color: var(--error); font-size: 11px; white-space: pre-wrap; max-height: 160px; overflow: auto; }
+.output-toolbar { gap: 8px; flex-wrap: wrap; }
+.output-source { width: auto; }
+.output-check { display: inline-flex; align-items: center; gap: 4px; color: var(--text-dim); cursor: pointer; }
+.output-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.output-src { color: var(--text-dim); flex-shrink: 0; min-width: 64px; }
+.search-row .link-btn svg { flex-shrink: 0; }

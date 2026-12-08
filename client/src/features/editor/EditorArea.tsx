@@ -338,12 +338,15 @@ function MonacoHost({ visible, fileKey }: { visible: boolean; fileKey: string | 
     }
   }, [fileKey, ready, openFiles.value[fileKey ?? '']?.kind]);
 
-  // Skok na řádek (Problémy).
+  // Skok na řádek (Problémy, výsledky hledání).
   const reveal = revealRequest.value;
   useEffect(() => {
     const ed = editorRef.current;
     if (!ed || !reveal || reveal.key !== currentKey.current) return;
-    ed.setPosition({ lineNumber: reveal.line, column: reveal.col });
+    if (reveal.length) {
+      // výsledek hledání: vybrat shodu
+      ed.setSelection({ startLineNumber: reveal.line, startColumn: reveal.col, endLineNumber: reveal.line, endColumn: reveal.col + reveal.length });
+    } else ed.setPosition({ lineNumber: reveal.line, column: reveal.col });
     ed.revealLineInCenter(reveal.line);
     ed.focus();
   }, [reveal?.seq, ready, fileKey]);

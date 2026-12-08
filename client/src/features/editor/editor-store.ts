@@ -177,13 +177,13 @@ export function activateTab(key: string): void {
 }
 
 /** Požadavek na posun editoru na řádek (zpracuje MonacoHost). */
-export const revealRequest = signal<{ key: string; line: number; col: number; seq: number } | null>(null);
+export const revealRequest = signal<{ key: string; line: number; col: number; length?: number; seq: number } | null>(null);
 let revealSeq = 0;
 
 export async function openFile(
   projectId: string,
   path: string,
-  opts: { activate?: boolean; viewState?: ViewState; reveal?: { line: number; col: number }; quiet?: boolean } = {},
+  opts: { activate?: boolean; viewState?: ViewState; reveal?: { line: number; col: number; length?: number }; quiet?: boolean } = {},
 ): Promise<boolean> {
   const key = fileKey(projectId, path);
   const shouldActivate = opts.activate !== false;

@@ -254,3 +254,44 @@ export type StartAgentRequest = z.infer<typeof StartAgentRequest>;
 
 /** Klávesy povolené pro „přerušit“ (tmux send-keys, ne doslovný text). */
 export const AgentInterruptKey = z.string().regex(/^(Escape|Enter|Tab|C-[a-z]|F([1-9]|1[0-2]))$/);
+
+/* ---------- hledání v obsahu a tsc ---------- */
+
+const noControl = (s: string) => !/[\u0000-\u001f\u007f]/.test(s);
+const flag = z
+  .enum(['0', '1', 'true', 'false'])
+  .optional()
+  .transform((v) => v === '1' || v === 'true');
+
+/** Seznam globů oddělených čárkou (include/exclude), jako v rg / .gitignore. */
+const GlobList = z
+  .string()
+  .max(1000)
+  .optional()
+  .transform((v) =>
+    (v ?? '')
+      .split(',')
+      .map((g) => g.trim())
+      .filter(Boolean),
+  )
+  .pipe(z.array(z.string().max(200).refine(noControl, 'Glob obsahuje řídicí znak.')).max(20));
+
+export const ContentSearchQuery = z.object({
+  q: z.string().min(1).max(500).refine(noControl, 'Hledaný text nesmí obsahovat konce řádků ani řídicí znaky.'),
+  regex: flag,
+  case: flag,
+  word: flag,
+  include: GlobList,
+  exclude: GlobList,
+});
+export type ContentSearchQuery = z.infer<typeof ContentSearchQuery>;
+
+/** Relativní cesta k tsconfigu v projektu (bez `..`, jen .json). */
+export const TscConfigPath = z
+  .string()
+  .max(300)
+  .regex(/^(?!\/)(?!.*(^|\/)\.\.(\/|$))[\w.@+\-/ ]+\.json$/, 'Neplatná cesta k tsconfigu.');
+
+export const TscStartRequest = z.object({
+  configs: z.array(TscConfigPath).min(1).max(20).optional(),
+});

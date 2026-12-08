@@ -5,6 +5,8 @@ import { api, errorMessage } from '../../services/api';
 import { activeProject, health } from '../../app/store';
 import { openFile } from '../editor/editor-store';
 import { FileIcon } from '../explorer/file-icons';
+import { ContentSearch } from './ContentSearch';
+import { searchMode } from './content-search-store';
 
 /** Požadavek na fokus vyhledávacího pole (Ctrl+P). */
 export const searchFocusTick = signal(0);
@@ -44,7 +46,7 @@ export function SearchView() {
   useEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
-  }, [searchFocusTick.value]);
+  }, [searchFocusTick.value, searchMode.value]);
 
   useEffect(() => {
     setResults([]);
@@ -55,10 +57,7 @@ export function SearchView() {
     if (!project || !query) return;
     const seq = ++reqSeq.current;
     const t = window.setTimeout(() => {
-      api<{ results: FileSearchResult[]; source: string; truncated: boolean }>(
-        'GET',
-        `/api/projects/${project.id}/search/files?q=${encodeURIComponent(query)}`,
-      )
+      api<{ results: FileSearchResult[]; source: string; truncated: boolean }>('GET', `/api/projects/${project.id}/search/files?q=${encodeURIComponent(query)}`)
         .then((r) => {
           if (seq !== reqSeq.current) return;
           setResults(r.results);
@@ -71,15 +70,48 @@ export function SearchView() {
 
   if (!project) return <div class="placeholder small">Nejdřív vyber projekt.</div>;
 
+  const mode = searchMode.value;
+  const header = (
+    <div class="pane-header search-header">
+      <span>Hledání</span>
+      <div class="segmented" role="tablist" aria-label="Režim hledání">
+        <button
+          role="tab"
+          aria-selected={mode === 'files'}
+          class={mode === 'files' ? 'active' : ''}
+          onClick={() => (searchMode.value = 'files')}
+          title="Názvy souborů (Ctrl+P)"
+        >
+          Soubory
+        </button>
+        <button
+          role="tab"
+          aria-selected={mode === 'content'}
+          class={mode === 'content' ? 'active' : ''}
+          onClick={() => (searchMode.value = 'content')}
+          title="Obsah souborů (Ctrl+Shift+F)"
+        >
+          V obsahu
+        </button>
+      </div>
+    </div>
+  );
+  if (mode === 'content') {
+    return (
+      <div class="search-view">
+        {header}
+        <ContentSearch projectId={project.id} focusTick={searchFocusTick.value} />
+      </div>
+    );
+  }
+
   const open = (r: FileSearchResult | undefined) => {
     if (r) void openFile(project.id, r.path);
   };
 
   return (
     <div class="search-view">
-      <div class="pane-header">
-        <span>Hledání souborů</span>
-      </div>
+      {header}
       <div class="search-box">
         <input
           ref={inputRef}
@@ -100,7 +132,6 @@ export function SearchView() {
         {health.value && !health.value.tools.rg.available && (
           <div class="muted small">ripgrep není nainstalován – hledá se pomalejším průchodem (bez .gitignore).</div>
         )}
-        <div class="muted small">Hledání v obsahu souborů přibude v etapě 6.</div>
       </div>
       <ul class="search-results">
         {error && <li class="field-error small">{error}</li>}

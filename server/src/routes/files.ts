@@ -3,9 +3,10 @@ import { access, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { CreateEntryRequest, DeleteEntryRequest, RenameEntryRequest, WriteFileRequest, type ProjectMeta } from '@wsls/shared';
+import { ContentSearchQuery, CreateEntryRequest, DeleteEntryRequest, RenameEntryRequest, WriteFileRequest, type ProjectMeta } from '@wsls/shared';
 import type { AppContext } from '../app.js';
 import { FileService } from '../services/file-service.js';
+import { searchContent } from '../services/search-service.js';
 import { log } from '../log.js';
 
 const IdParams = z.object({ id: z.string().regex(/^[a-z0-9]{6,32}$/) });
@@ -121,6 +122,26 @@ export function registerFileRoutes(app: FastifyInstance, ctx: AppContext): void 
     const { q } = SearchQuery.parse(req.query);
     const root = await ctx.projects.resolveRoot(id);
     return ctx.search.searchFiles(root, q);
+  });
+
+  /**
+   * Hledání v obsahu přes `rg --json`. Zrušení požadavku (nový dotaz v UI) ukončí rg.
+   * Limity: 1000 shod, 50 na soubor, soubory do 2 MB, 10 s.
+   */
+  app.get('/api/projects/:id/search/content', async (req, reply) => {
+    const { id } = IdParams.parse(req.params);
+    const query = ContentSearchQuery.parse(req.query);
+    const root = await ctx.projects.resolveRoot(id);
+    const ac = new AbortController();
+    const onClose = () => {
+      if (!reply.raw.writableFinished) ac.abort();
+    };
+    reply.raw.once('close', onClose);
+    try {
+      return await searchContent(root, query, { rgExcludeGlobs: ctx.ignore.rgExcludeGlobs(), signal: ac.signal });
+    } finally {
+      reply.raw.off('close', onClose);
+    }
   });
 
   /** Metadata projektu pro stavovou lištu – jen skutečně zjištěné hodnoty. */

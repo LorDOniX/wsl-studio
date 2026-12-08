@@ -17,9 +17,9 @@ Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeč
 | 3 – Run/preview | npm skripty a konfigurace úloh, Stop jen stromu úlohy, náhled v iframe, HMR, bridge statistik, panel Výstup, ukázka `examples/three-terrain` | **hotovo** (= MVP) |
 | 4 – Git | status, diff (Monaco DiffEditor), stage/unstage, commit, větve, fetch/pull/push, dekorace Exploreru, změny zvenku automaticky | **hotovo** |
 | 5 – Agenti | profily Claude Code / Codex z konfigurace, detekce CLI, agent v samostatné tmux relaci, přerušení (Esc), znovu spustit, ukončení, změny v projektu bez atribuce | **hotovo** (ověřeno s testovacím CLI; skutečné Claude Code a Codex ověřit ručně) |
-| 6 – Stabilizace | fulltextové hledání, Výstup, zátěž | čeká |
+| 6 – Stabilizace | hledání v obsahu (rg), Problémy z `tsc --noEmit`, Výstup s logem backendu a filtry, redakce tajemství, zátěžové testy, test přepínání projektů | **hotovo** (= v1) |
 
-Etapy 0–3 tvoří MVP. Ovládací prvky další etapy (Ladění) jsou v UI vidět podle mockupu, ale jsou neaktivní a tooltip uvádí, ve které etapě přibudou.
+Etapy 0–3 tvoří MVP, etapy 0–6 verzi v1. Záložka **Ladění** je podle mockupu vidět, ale je neaktivní – debugger (DAP) patří až za v1 a tooltip to uvádí.
 
 ## Požadavky
 
@@ -65,6 +65,7 @@ npm run token -- --dev # pro npm run dev (port 5173)
 | `npm run sessions` | výpis tmux relací WSL Studio; `npm run sessions -- --kill-all` je po potvrzení všechny ukončí |
 | `npm test` | Vitest: unit + integrační testy (reálný FS, tmux, PTY, HTTP/WS autorizace) |
 | `npm run test:e2e` | build + Playwright (headless Chromium ve WSL) |
+| `npm run test:stress` | build + zátěžové testy proti produkčnímu backendu (500 MB výstupu terminálu, pomalý klient, 10 000 souborů, Git, hledání, opakované vlny změn); vypisuje naměřenou paměť a časy, trvá ~3 min |
 | `npm run typecheck` | typová kontrola všech balíčků |
 
 Ctrl+C na `npm start` / `npm run dev` ukončí jen backend. Terminálové relace i úlohy (dev servery) v tmux běží dál a po dalším startu se k nim znovu připojíš.
@@ -134,7 +135,7 @@ tmux -L wsl-studio kill-server       # ukončí všechny relace WSL Studio
 - **Restart** běžící úlohy ji nejdřív zastaví stejným postupem. Opakované spuštění použije stejnou tmux relaci (log se před tím vymaže). **Zavřít** ukončí relaci úlohy (jen když neběží).
 - **Náhled** (pravý panel) ukazuje úlohu vybranou v rozbalovacím seznamu, jinak naposledy spuštěnou úlohu s portem. Nabízí obnovit, otevřít v nové kartě, maximalizovat a pevné viewporty (celá plocha, mobil 375×667, tablet 768×1024, notebook 1280×800; pevný viewport se zmenší, aby se vešel). Když úloha neběží, port ještě neodpovídá, stránka není dostupná nebo zakazuje vložení do rámu (`X-Frame-Options`, CSP `frame-ancestors`), náhled to řekne a nabídne log nebo otevření v nové kartě – **ochranu cílové stránky nijak neobchází**.
 - **HMR** funguje, protože Vite běží přímo ve WSL na skutečných souborech: Ctrl+S v editoru → watcher Vite → aktualizace v náhledu.
-- **Výstup** (spodní panel): události úloh (spuštění, připravenost, konec, varování portu) s odkazem na log a výsledky Git operací (commit, fetch/pull/push, přepnutí větve, chyby). Počet nových varování je u záložky. Úplný výstup procesu je v terminálu úlohy.
+- **Výstup** (spodní panel): přepínač *Projekt* / *Backend*. *Projekt* = události úloh (spuštění, připravenost, konec, varování portu) s odkazem na log, výsledky Git operací, agentů a kontroly TypeScriptu – s filtrem zdroje. *Backend* = log backendu (posledních 2 000 záznamů v paměti). Obojí s časem, úrovní a zdrojem, filtrem „jen varování a chyby“ a kopírováním. Počet nových varování je u záložky. Úplný výstup procesu je v jeho terminálu; nic z Výstupu se neukládá na disk.
 
 ### Bridge statistik (volitelný)
 
@@ -190,8 +191,11 @@ Git panel je v levé liště (ikona větve, s počtem změněných souborů) a z
 - **Konflikty:** každé uložení posílá revizi (hash obsahu), ze které buffer vznikl. Pokud se soubor mezitím změnil na disku (agent, `git checkout`, jiný editor), server zápis odmítne a editor ukáže banner s volbami *Porovnat* (diff disk ↔ buffer), *Načíst z disku*, *Přepsat disk mou verzí* (s potvrzením) a *Později*. Nic se nepřepíše potichu. Čisté (neuložené změny nemající) soubory se při externí změně načtou automaticky.
 - **Watcher** (chokidar/inotify) běží jen pro projekty otevřené v nějakém okně. Na `/mnt/c` (drvfs/9p) přepne na pomalejší polling a stavová lišta to ukáže. Při vyčerpání limitu inotify zobrazí varování, viz Řešení potíží.
 - **Obrázky** (png, jpg, gif, webp, svg, ico, bmp, avif) se zobrazí v prohlížeči obrázků. SVG se servíruje s `CSP: sandbox`, takže jeho skripty neběží. Binární a příliš velké soubory editor neotevře.
-- **Ctrl+P:** fuzzy hledání podle názvu souboru (přes `rg --files`, bez vyloučených složek; bez `rg` pomalejší průchod souborů). Fulltextové hledání v obsahu přibude v etapě 6.
-- **Problémy:** diagnostika Monaca pro **otevřené** soubory TS/JS/JSON/CSS/HTML. Jde o syntaxi a základní typovou kontrolu jednoho souboru, bez znalosti `node_modules` a `tsconfig` projektu (chyby „modul nenalezen“ se proto potlačují). Plnou kontrolu dá `npx tsc --noEmit` v terminálu.
+- **Ctrl+P:** fuzzy hledání podle názvu souboru (přes `rg --files`, bez vyloučených složek; bez `rg` pomalejší průchod souborů).
+- **Ctrl+Shift+F – hledání v obsahu** (panel Hledání → *V obsahu*): `rg --json` v kořeni projektu, výsledky seskupené po souborech s náhledem řádku; klik otevře soubor a vybere shodu. Volby: rozlišovat velikost písmen, celá slova, regulární výraz (syntaxe ripgrep/Rust), *Zahrnout / vyloučit* (globy oddělené čárkou, např. `src/**, *.ts` / `*.test.ts`). Respektuje `.gitignore` (v Git repozitáři) a `files.hide`/`files.exclude`; soubory nad 2 MB a binární se přeskočí. Limity: 1 000 shod (50 na soubor), 10 s – při dosažení to panel řekne. Nový dotaz zruší předchozí běžící hledání. Bez `rg` hledání v obsahu nefunguje (panel to oznámí). Nahrazování není.
+- **Problémy** mají dvě části:
+  - **TypeScript (tsc --noEmit)** – tlačítko *Kontrola TypeScriptu* spustí TypeScript **z node_modules projektu** (Node backendu, bez shellu) nad `tsconfig.json`. Je-li `tsconfig.json` „solution“ (prázdné `files` + `references`, např. šablona Vite), zkontrolují se jeho reference (`tsconfig.app.json`, `tsconfig.node.json`); jiný tsconfig jde vybrat. Běží jen na pokyn (limit 5 min, jde zastavit), výsledek se drží do restartu backendu; po změně zdrojových souborů panel upozorní, že je výsledek možná zastaralý. Klik na chybu otevře soubor na řádku. Composite projekty, které vyžadují `tsc -b`, se takto nezkontrolují (tsc nahlásí TS6305) – pro ně spusť `npx tsc -b` v terminálu. tsc může podle tsconfigu zapsat `.tsbuildinfo`.
+  - **Otevřené soubory (editor)** – diagnostika Monaca pro **otevřené** soubory TS/JS/JSON/CSS/HTML: syntaxe a základní typová kontrola jednoho souboru bez znalosti `node_modules` a `tsconfig` (chyby „modul nenalezen“ se potlačují).
 - **Stavová lišta:** řádek a sloupec, výběr, odsazení, kódování (UTF-8 / UTF-8 s BOM), konce řádků (LF/CRLF, při uložení se zachovají), jazyk. Verze TypeScriptu a Vite se zobrazí jen tehdy, pokud jsou nainstalované v `node_modules` projektu.
 
 Omezení:
@@ -216,6 +220,8 @@ Webový terminál má plná oprávnění tvého WSL uživatele, včetně příst
 - **Git:** `spawn('git', [...])` bez shellu, cesty přes stdin (NUL) a doslovné pathspecy, cesty mimo projekt a do `.git` se odmítnou, název větve se ověří (`git check-ref-format --branch`, nesmí začínat `-`). Žádné destruktivní operace. Přihlašovací údaje IDE nikdy nepřijímá; proměnné jako `GIT_DIR` nebo `GIT_ASKPASS` z prostředí backendu se gitu nepředávají.
 - **Procesy:** spouštějí se výhradně jako `execFile`/`spawn` s polem argumentů a bez shellu. Neexistuje žádný obecný `exec` endpoint.
 - **Prostředí:** shell v relacích nedostane proměnné backendu (`npm_*`, `WSL_STUDIO_*`, `NODE_OPTIONS`…) ani proměnné rodičovské relace Claude Code (`CLAUDECODE`, `CLAUDE_CODE_SESSION_*`…, kdyby byl backend spuštěný z ní). Tokeny ani prostředí se nelogují.
+- **Redakce:** log backendu, Výstup a chybové hlášky gitu procházejí redakcí – tokeny v URL a query (`token=`, `password=`, `api_key=`…), přihlašovací údaje v URL (`https://user:token@…`), hlavičky `Authorization`/`PRIVATE-TOKEN`, známé formáty tokenů (GitLab `glpat-`, GitHub `ghp_`/`github_pat_`, `sk-…`, Slack, AWS, JWT) a hodnoty proměnných prostředí backendu, jejichž název obsahuje `TOKEN`, `SECRET`, `PASSWORD`, `PSW`, `API_KEY`… Redakce je pojistka, ne záruka – výstup terminálů se neredukuje (je to tvůj terminál).
+- **Hledání a tsc:** `rg` i `tsc` se spouštějí bez shellu s argumenty jako pole; dotaz jde jako hodnota `--regexp`, takže ho rg nemůže brát jako přepínač. tsconfig musí ležet v projektu.
 - **Agenti:** spustit jde jen profil z `config.json` (API přijímá jen ID profilu, ne příkaz), příkaz a argumenty jdou jako samostatné položky. IDE nepřidává přepínače obcházející sandbox nebo potvrzení CLI a nekopíruje ani nečte tokeny agentů – CLI si je čte samo ze svých souborů.
 - **Root:** backend odmítne start pod rootem.
 
@@ -233,7 +239,10 @@ Známá omezení:
 | `node-pty nelze načíst` | Používáš Linuxový Node z nvm (`which node` musí ukazovat do `~/.nvm`)? Nainstaluj `build-essential python3` a spusť `npm rebuild node-pty`. |
 | npm hlásí `install-scripts … not yet covered by allowScripts` | npm 12 spouští instalační skripty jen pro schválené balíčky (`allowScripts` v `package.json`). Po upgradu `node-pty`/`esbuild` je schval: `npm install-scripts approve node-pty esbuild`. |
 | `tmux není nainstalován` | `sudo apt install tmux` a restartuj backend |
-| `rg chybí` ve stavové liště | `sudo apt install ripgrep` (Ctrl+P funguje i bez něj, ale pomaleji) |
+| `rg chybí` ve stavové liště | `sudo apt install ripgrep` (Ctrl+P funguje i bez něj, ale pomaleji; hledání v obsahu ne) |
+| Hledání v obsahu nenajde soubor, který tam je | Je v `.gitignore`, ve `files.exclude`/`files.hide`, větší než 2 MB, nebo binární? Hledání to záměrně přeskakuje. |
+| Problémy: „Projekt nemá nainstalovaný TypeScript“ | Kontrola používá TypeScript z `node_modules` projektu – spusť `npm install`. Globální `tsc` se nepoužívá. |
+| Problémy: TS6305 „Output file … has not been built“ | Projekt s `composite` referencemi potřebuje `tsc -b`; spusť `npx tsc -b` v terminálu. |
 | Varování „Vyčerpán limit inotify“ | Zvyš limit: `echo fs.inotify.max_user_watches=524288 \| sudo tee /etc/sysctl.d/60-inotify.conf && sudo sysctl --system`, případně přidej velké složky do `files.exclude` |
 | Změny souborů z Windows (`/mnt/c/…`) se projeví se zpožděním | Na drvfs nefunguje inotify, používá se polling (interval 1,5 s). Projekty drž raději ve Linuxovém FS (`~/projekty`). |
 | Editor hlásí chyby importů nebo typů z knihoven | Diagnostika Monaca nezná `node_modules` ani `tsconfig`. Rozhodující je `npx tsc --noEmit`. |

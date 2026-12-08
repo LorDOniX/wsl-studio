@@ -25,9 +25,14 @@ export function onUnauthorized(fn: Listener): () => void {
  * Volání API stejného originu. Mutace nesou hlavičku X-WSL-Studio a JSON tělo
  * (vynutí CORS preflight – cizí originy tak nemohou poslat ani "simple" požadavek).
  */
-export async function api<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+export async function api<T>(
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+  path: string,
+  body?: unknown,
+  opts: { signal?: AbortSignal } = {},
+): Promise<T> {
   const headers: Record<string, string> = { accept: 'application/json' };
-  const init: RequestInit = { method, headers, credentials: 'same-origin', cache: 'no-store' };
+  const init: RequestInit = { method, headers, credentials: 'same-origin', cache: 'no-store', signal: opts.signal };
   if (method !== 'GET') {
     headers['x-wsl-studio'] = '1';
     headers['content-type'] = 'application/json';
@@ -36,7 +41,9 @@ export async function api<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   let res: Response;
   try {
     res = await fetch(path, init);
-  } catch {
+  } catch (err) {
+    // zrušený požadavek (AbortController) není chyba spojení
+    if (opts.signal?.aborted) throw err;
     throw new ApiRequestError(0, 'NETWORK', 'Backend není dostupný.');
   }
   const text = await res.text();

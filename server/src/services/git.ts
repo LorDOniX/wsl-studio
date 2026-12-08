@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { ApiError } from '../errors.js';
+import { redact } from '../log.js';
 import { sanitizedEnv } from './tmux.js';
 
 /* ---------------- spouštění gitu ---------------- */
@@ -233,7 +234,8 @@ export function gitMessage(r: Pick<GitRunResult, 'stderr' | 'stdout'>): string {
  * `op` je popis pro uživatele (např. „git push“).
  */
 export function gitError(op: string, r: GitRunResult): ApiError {
-  const msg = gitMessage(r);
+  // výstup gitu může obsahovat URL remote s tokenem
+  const msg = redact(gitMessage(r));
   const all = `${r.stderr}\n${r.stdout.toString('utf8')}`;
   if (r.timedOut) return new ApiError(504, 'GIT_FAILED', `${op}: vypršel časový limit, operace byla ukončena.`, { output: msg });
   if (AUTH_RE.test(all)) {

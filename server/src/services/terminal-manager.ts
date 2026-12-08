@@ -62,6 +62,9 @@ export const CLOSE = {
   protocol: 4400,
 } as const;
 
+/** Vstup přijatý před připravením tmux klienta (max. znaků, zbytek se zahodí). */
+const PENDING_INPUT_MAX = 64 * 1024;
+
 interface Client {
   id: number;
   ws: WebSocket;
@@ -77,6 +80,13 @@ interface Client {
   outLen: number;
   flushTimer: NodeJS.Timeout | null;
   closed: boolean;
+  /**
+   * tmux klient už vypsal první výstup (přepnul terminál do raw režimu). Do té doby by Ctrl+C
+   * v cooked režimu PTY poslal SIGINT samotnému tmux klientovi – vstup se proto drží ve frontě.
+   */
+  ready: boolean;
+  pendingInput: string[];
+  pendingLen: number;
 }
 
 interface PaneState {
@@ -513,6 +523,9 @@ export class TerminalManager extends EventEmitter {
       rows: rows ?? DEFAULT_ROWS,
       unacked: 0,
       paused: false,
+      ready: false,
+      pendingInput: [],
+      pendingLen: 0,
       out: [],
       outLen: 0,
       flushTimer: null,
@@ -560,17 +573,26 @@ export class TerminalManager extends EventEmitter {
     });
     c.pty = p;
     c.paused = false;
+    c.ready = false;
     p.onData((d) => {
-      if (gen === c.gen && !c.closed) this.enqueue(s, c, d);
-    });
-    p.onExit(() => {
       if (gen !== c.gen || c.closed) return;
-      void this.onPtyExit(s, c);
+      if (!c.ready) {
+        c.ready = true;
+        const pending = c.pendingInput.join('');
+        c.pendingInput = [];
+        c.pendingLen = 0;
+        if (pending && c.role === 'writer') p.write(pending);
+      }
+      this.enqueue(s, c, d);
+    });
+    p.onExit((e) => {
+      if (gen !== c.gen || c.closed) return;
+      void this.onPtyExit(s, c, e);
     });
   }
 
   /** tmux klient skončil sám od sebe – relace skončila, nebo byl klient odpojen jinak. */
-  private async onPtyExit(s: LiveSession, c: Client): Promise<void> {
+  private async onPtyExit(s: LiveSession, c: Client, e: { exitCode: number; signal?: number }): Promise<void> {
     this.flush(s, c);
     let exists = false;
     try {
@@ -592,6 +614,7 @@ export class TerminalManager extends EventEmitter {
       }
       this.emitSession(s);
     } else {
+      log.warn('terminal', `tmux klient relace ${s.rec.tmuxName} skončil (kód ${e.exitCode}, signál ${e.signal ?? '-'}), relace běží dál.`);
       this.send(c, { type: 'error', code: 'CLIENT_LOST', message: 'Spojení s relací bylo přerušeno.' });
       this.dropClient(s, c, CLOSE.clientLost, 'tmux client exited');
     }
@@ -617,7 +640,12 @@ export class TerminalManager extends EventEmitter {
     }
     switch (parsed.type) {
       case 'input':
-        if (c.role === 'writer') c.pty?.write(parsed.data);
+        if (c.role !== 'writer') break;
+        if (c.ready) c.pty?.write(parsed.data);
+        else if (c.pendingLen + parsed.data.length <= PENDING_INPUT_MAX) {
+          c.pendingInput.push(parsed.data);
+          c.pendingLen += parsed.data.length;
+        }
         break;
       case 'resize':
         c.cols = parsed.cols;

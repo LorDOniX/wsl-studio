@@ -1,4 +1,4 @@
-import type { TerminalSessionInfo, HealthInfo, FsChange, RunInfo, RunConfig, OutputEntry } from './types.js';
+import type { TerminalSessionInfo, HealthInfo, FsChange, RunInfo, RunConfig, OutputEntry, TscRun, BackendLogEntry } from './types.js';
 
 /** Události posílané serverem přes /ws/events. Každá má rostoucí `seq`. */
 export type ServerEvent =
@@ -17,6 +17,10 @@ export type ServerEvent =
   | { type: 'run-configs'; seq: number; projectId: string; configs: RunConfig[] }
   | { type: 'output'; seq: number; entry: OutputEntry }
   /** Změna v repozitáři (index, HEAD, refs) – jen signál, klient si stáhne status. */
-  | { type: 'git-changed'; seq: number; projectId: string };
+  | { type: 'git-changed'; seq: number; projectId: string }
+  /** Stav kontroly `tsc --noEmit` projektu (běží / výsledek). */
+  | { type: 'tsc'; seq: number; projectId: string; run: TscRun }
+  /** Záznam logu backendu (panel Výstup → Backend); jen varování a chyby, ostatní přes GET /api/system/logs. */
+  | { type: 'backend-log'; seq: number; entry: BackendLogEntry };
 
 export type ServerEventPayload = ServerEvent extends infer E ? (E extends { seq: number } ? Omit<E, 'seq'> : never) : never;

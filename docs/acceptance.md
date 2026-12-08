@@ -2,7 +2,7 @@
 
 Legenda: **✅ auto** = ověřeno automatickým testem · **🖐 ručně** = nutné ověřit uživatelem ve WSL/Windows · **⏳** = etapa ještě není implementovaná · **◐** = částečně
 
-Stav k 2026-12-08 (etapy 0–3 = MVP, etapa 4 – Git, etapa 5 – AI agenti).
+Stav k 2026-12-08 (etapy 0–3 = MVP, etapy 0–6 = v1: Git, AI agenti, stabilizace).
 
 ## MVP
 
@@ -32,9 +32,9 @@ Stav k 2026-12-08 (etapy 0–3 = MVP, etapa 4 – Git, etapa 5 – AI agenti).
 | Git s názvy obsahujícími mezery, pomlčky, češtinu | ✅ auto – `a b.ts`, `-dash.ts`, `čeština.ts`, `nový soubor.ts`, `x*.ts` (doslovně, ne jako vzor), větev `feature/č-1` (integrace + e2e) |
 | Codex a Claude Code v samostatných relacích | ✅ auto ◐ / 🖐 – mechanismus ověřen s falešným CLI (`integration/agents.test.ts`, `e2e/agents.spec.ts`: samostatná tmux relace na agenta, kořen projektu, argumenty z profilu, přerušení Esc, konec s kódem, znovu spustit, restart backendu). Detekce skutečných CLI ověřena (Claude Code 2.1.339, Codex 0.174.0). **Interaktivní práce se skutečným Claude Code a Codexem 🖐 ručně** (body 21–25 níže) |
 | Odpojení agenta nepřeruší tmux relaci; změny na disku se objeví v Exploreru a Git panelu | ✅ auto – odpojení klienta agenta (`integration/agents.test.ts`: proces běží dál, stav `detached`), změny zvenku v Exploreru, Git panelu (`e2e/git.spec.ts`) a v panelu agentů bez atribuce (`e2e/agents.spec.ts`). Se skutečným agentem 🖐 ručně |
-| Přepínání projektů nemíchá relace, editory, Git ani preview | ◐ relace, editorové záložky, úlohy, konfigurace, Výstup, náhled, Git status, porovnání a rozepsaná zpráva commitu jsou vázané na projekt; automatický test přepínání dvou projektů zatím chybí |
-| Velké množství výstupu nezpůsobí neomezený růst paměti | ✅ auto ◐ | flow control (ACK + pause/resume, limit fronty WS). Test `seq 1 200000`. Souborové změny: dávky s limitem 500 → `fs-resync` (integrace, 700 souborů). Zátěžový test velkého repozitáře ⏳ etapa 6 |
-| README: instalace, spuštění, konfigurace, potíže, bezpečnost, ukončení relací | ✅ (pro etapy 0–5) |
+| Přepínání projektů nemíchá relace, editory, Git ani preview | ✅ auto ◐ – `e2e/stage6.spec.ts`: dva projekty, přepínání tam a zpět – terminály (filtr „Tento projekt“), záložky editoru, počet Git změn a větev, Problémy (tsc), Výstup a výsledky hledání patří vždy aktivnímu projektu. Náhled při přepínání dvou současně běžících dev serverů automaticky ověřen není (náhled je vázaný na úlohu projektu, `e2e/run.spec.ts`) |
+| Velké množství výstupu nebo souborových změn nezpůsobí neomezený růst paměti; chyby mají recovery scénář | ✅ auto – `npm run test:stress` (měřeno 2026-12-08 na produkčním buildu): 500 MB výstupu `yes` v terminálu → RSS backendu +24 MB (108 → 132 MB), terminál dál reaguje; pomalý klient bez ACK dostane 2 MB a server čtení pozastaví (RSS beze změny), nové okno relaci normálně převezme; 10 000 souborů najednou → 8× `fs-resync`, 0 jednotlivých událostí, RSS +94 MB (chokidar sleduje nové soubory), Git status s 10 000 nesledovanými soubory 0,1 s (seznam zkrácen na 5 000), hledání v obsahu 0,1 s (limit 1 000 shod); 4 vlny vytvoření a smazání 10 000 souborů → paměť se po 2. vlně ustálí (364 → 368 → 368 MB). Recovery: `fs-resync` → klient znovu načte strom a otevřené soubory, reconnect terminálu a událostí |
+| README: instalace, spuštění, konfigurace, potíže, bezpečnost, ukončení relací | ✅ (etapy 0–6) |
 
 ## Ruční kontrolní seznam (WSL + Windows)
 
@@ -63,3 +63,6 @@ Stav k 2026-12-08 (etapy 0–3 = MVP, etapa 4 – Git, etapa 5 – AI agenti).
 23. Během generování odpovědi kliknout **Přerušit**: Claude Code přeruší odpověď a běží dál. Totéž s **Codexem**.
 24. Zavřít kartu prohlížeče během práce agenta, otevřít znovu: agent pracoval dál, výstup je v terminálu. Restart backendu (`npm start`) agenta neukončí.
 25. Ukončit CLI (např. `/exit`): stav „proces skončil (kód 0)“, záznam ve Výstupu, **Znovu** spustí CLI ve stejné relaci. **Ukončit** s potvrzením relaci zruší.
+26. **Hledání v obsahu** (Ctrl+Shift+F) ve skutečném větším projektu: výsledky do ~1 s, klik vybere shodu v editoru, regex a globy fungují. V Chrome ve Windows ověřit, že Ctrl+Shift+F nezachytí prohlížeč.
+27. **Problémy → Kontrola TypeScriptu** ve skutečném projektu (např. Vite šablona se `tsconfig.app.json` + `tsconfig.node.json`): počet chyb odpovídá `npx tsc -b` / `npx tsc --noEmit -p …` v terminálu.
+28. **Výstup → Backend:** po akcích (nový terminál, úloha, git) přibývají záznamy; žádný záznam neobsahuje token (např. po `git push` na remote s tokenem v URL).

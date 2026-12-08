@@ -124,6 +124,82 @@ export interface FileSearchResult {
   matches: number[];
 }
 
+/** Shoda hledání v obsahu: náhled řádku (u dlouhých zkrácený) a rozsahy shod v náhledu. */
+export interface ContentSearchMatch {
+  /** číslo řádku (od 1) */
+  line: number;
+  /** sloupec první shody v celém řádku (od 1, UTF-16) – pro skok v editoru */
+  col: number;
+  /** délka první shody (UTF-16) – pro výběr v editoru */
+  length: number;
+  /** náhled řádku bez konce řádku; zkrácený kolem první shody */
+  text: string;
+  /** náhled začíná uprostřed řádku / končí před jeho koncem */
+  cutStart: boolean;
+  cutEnd: boolean;
+  /** rozsahy shod v `text` [od, do) */
+  ranges: [number, number][];
+}
+
+export interface ContentSearchFile {
+  path: string;
+  matches: ContentSearchMatch[];
+}
+
+export interface ContentSearchResponse {
+  files: ContentSearchFile[];
+  totalMatches: number;
+  /** dosažen limit shod (1000) nebo objem výstupu */
+  truncated: boolean;
+  /** hledání nedoběhlo do 10 s – výsledky jsou neúplné */
+  timedOut: boolean;
+  elapsedMs: number;
+}
+
+/** Diagnostika z `tsc --noEmit`. */
+export interface TscDiagnostic {
+  /** cesta relativní k projektu; null = globální chyba (bez souboru) nebo soubor mimo projekt (viz `file`) */
+  path: string | null;
+  /** cesta tak, jak ji vypsal tsc (i mimo projekt) */
+  file: string | null;
+  line: number;
+  col: number;
+  severity: 'error' | 'warning';
+  code: string;
+  message: string;
+}
+
+export interface TscRun {
+  /** použité tsconfigy (relativně k projektu) */
+  configs: string[];
+  startedAt: string;
+  finishedAt: string | null;
+  state: 'running' | 'ok' | 'errors' | 'failed' | 'cancelled';
+  version: string | null;
+  diagnostics: TscDiagnostic[];
+  truncated: boolean;
+  /** u failed: poslední řádky výstupu */
+  message: string | null;
+}
+
+export interface TscInfo {
+  /** verze TypeScriptu dostupná z projektu (node resolution), null = není */
+  typescript: string | null;
+  /** tsconfig*.json v kořeni projektu */
+  configs: string[];
+  /** výchozí volba: u „solution“ tsconfig.json (files: [] + references) jeho reference */
+  defaultConfigs: string[];
+  run: TscRun | null;
+}
+
+export interface BackendLogEntry {
+  seq: number;
+  ts: string;
+  level: 'debug' | 'info' | 'warn' | 'error';
+  source: string;
+  message: string;
+}
+
 export interface ProjectMeta {
   typescript: string | null;
   vite: string | null;
@@ -198,7 +274,7 @@ export interface OutputEntry {
   ts: string;
   projectId: string;
   level: OutputLevel;
-  source: 'run' | 'git' | 'agent';
+  source: 'run' | 'git' | 'agent' | 'tsc';
   message: string;
   runId?: string;
 }

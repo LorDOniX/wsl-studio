@@ -52,6 +52,10 @@ export const ERROR_CODES = [
   'NOT_AN_AGENT',
   'PROCESS_RUNNING',
   'PROCESS_EXITED',
+  'RG_UNAVAILABLE',
+  'INVALID_QUERY',
+  'TYPESCRIPT_NOT_FOUND',
+  'TSC_RUNNING',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

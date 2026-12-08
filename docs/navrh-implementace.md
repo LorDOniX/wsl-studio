@@ -701,7 +701,7 @@ Každá etapa končí spustitelnou verzí, aktualizovaným README a `docs/accept
 | **= MVP** | etapy 0–3 + testy + bezpečnost | |
 | **4 – Git** | wrapper, porcelain v2 parser, status, DiffEditor, stage/unstage/commit, fetch/pull/push/switch, dekorace Exploreru | integrace v dočasném repu s názvy `a b.ts`, `-dash.ts`, `čeština.ts` — **hotovo** (Výstup a Problémy z etapy 6 už existují; Git Mini jako samostatný sloupec v záložce Terminál nahrazuje plnohodnotná záložka Git) |
 | **5 – Agenti** | profily, detekce, agentní relace, panel, interrupt/terminate, změny projektu | ruční: Claude Code interaktivně; Codex až po instalaci — **hotovo** (automaticky ověřeno s falešným CLI v integraci i E2E; detekce skutečných Claude Code 2.1.339 a Codex 0.174.0 ověřena; interaktivní práce se skutečnými CLI zbývá ručně, viz `acceptance.md` body 21–25) |
-| **6 – Stabilizace** | obsahové hledání (rg), Problémy, Výstup, zátěžové testy (velký výstup, mnoho změn), UX, README, architecture.md | `yes \| head -c 500M` v terminálu → RAM backendu stabilní; 10 000 souborů změněno → `fs-resync` |
+| **6 – Stabilizace** | obsahové hledání (rg), Problémy, Výstup, zátěžové testy (velký výstup, mnoho změn), UX, README, architecture.md | `yes \| head -c 500M` v terminálu → RAM backendu stabilní; 10 000 souborů změněno → `fs-resync` — **hotovo** (`npm run test:stress` s naměřenými hodnotami v `acceptance.md`; Problémy navíc z `tsc --noEmit`; Výstup s logem backendu a redakcí; E2E přepínání projektů) |
 | **= v1** | etapy 0–6 | |
 
 Pořadí dodržuje §12 zadání: první vertikální řez = layout + autentizované API + skutečný Bash terminál.

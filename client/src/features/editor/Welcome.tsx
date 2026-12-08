@@ -19,7 +19,7 @@ export function Welcome() {
     <div class="welcome">
         <h2>WSL Studio</h2>
         <p class="muted">
-          Otevři soubor v Průzkumníku (vlevo) nebo přes hledání (Ctrl+P). Terminály jsou ve spodním panelu.
+          Otevři soubor v Průzkumníku (vlevo) nebo přes hledání (Ctrl+P, v obsahu Ctrl+Shift+F). Terminály jsou ve spodním panelu.
           Dev server spustíš tlačítkem ▶ v horní liště, náhled se zobrazí vpravo. Změny v Gitu najdeš v levé liště (ikona větve), AI agenty (Claude Code, Codex) pod ikonou robota.
         </p>
         <div class="welcome-cols">
@@ -55,6 +55,7 @@ export function Welcome() {
               <tbody>
                 <tr><td>Ctrl+S</td><td>uložit soubor</td></tr>
                 <tr><td>Ctrl+P</td><td>hledat soubor podle názvu</td></tr>
+                <tr><td>Ctrl+Shift+F</td><td>hledat v obsahu souborů</td></tr>
                 <tr><td>Ctrl+Shift+`</td><td>nový terminál</td></tr>
                 <tr><td>Ctrl+B / Ctrl+J</td><td>postranní / spodní panel</td></tr>
                 <tr><td>Ctrl+Alt+P</td><td>náhled</td></tr>

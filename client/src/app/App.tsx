@@ -33,7 +33,9 @@ import { StatusBar, ConnectionPill } from '../features/statusbar/StatusBar';
 import { EditorArea } from '../features/editor/EditorArea';
 import { Explorer } from '../features/explorer/Explorer';
 import { SearchView, searchFocusTick } from '../features/search/SearchView';
+import { searchMode } from '../features/search/content-search-store';
 import { ProblemsPanel } from '../features/problems/ProblemsPanel';
+import { tscCount } from '../features/problems/tsc-store';
 import { ContextMenuHost } from '../components/ContextMenu';
 import { activeKey, problems, saveFile } from '../features/editor/editor-store';
 import { RunControls, RunView } from '../features/run/RunView';
@@ -96,6 +98,14 @@ function useShortcuts() {
       if (e.ctrlKey && !e.shiftKey && !e.altKey && key === 'p' && !target?.closest('.xterm')) {
         e.preventDefault();
         setLayout({ sidebarVisible: true, activeView: 'search' });
+        searchMode.value = 'files';
+        searchFocusTick.value++;
+        return;
+      }
+      if (e.ctrlKey && e.shiftKey && !e.altKey && key === 'f' && !target?.closest('.xterm')) {
+        e.preventDefault();
+        setLayout({ sidebarVisible: true, activeView: 'search' });
+        searchMode.value = 'content';
         searchFocusTick.value++;
         return;
       }
@@ -196,7 +206,7 @@ function TopBar() {
 
 const RAIL: { id: Layout['activeView']; label: string; icon: typeof Files; ready: boolean; stage?: string }[] = [
   { id: 'explorer', label: 'Průzkumník', icon: Files, ready: true },
-  { id: 'search', label: 'Hledání (Ctrl+P)', icon: Search, ready: true },
+  { id: 'search', label: 'Hledání (Ctrl+P, Ctrl+Shift+F)', icon: Search, ready: true },
   { id: 'git', label: 'Git', icon: GitBranch, ready: true },
   { id: 'run', label: 'Spouštění a úlohy', icon: Play, ready: true },
   { id: 'agents', label: 'AI agenti', icon: Bot, ready: true },
@@ -313,7 +323,7 @@ function unseenOutputWarnings(): number {
 
 function BottomPanel() {
   const l = layout.value;
-  const problemCount = problems.value.filter((p) => p.projectId === activeProject.value?.id).length;
+  const problemCount = problems.value.filter((p) => p.projectId === activeProject.value?.id).length + tscCount.value;
   const outputWarnings = l.bottomTab === 'output' ? 0 : unseenOutputWarnings();
   return (
     <section class="bottom-panel">
