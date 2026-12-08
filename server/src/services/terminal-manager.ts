@@ -17,6 +17,8 @@ import { log } from '../log.js';
 import { Tmux, TmuxError } from './tmux.js';
 import { getPty, type IPty } from './pty-loader.js';
 import { newId, type ProjectService } from './project-service.js';
+import { PathGuard } from './path-guard.js';
+import { stat } from 'node:fs/promises';
 
 /* ------------------------------------------------------------------ */
 
@@ -226,6 +228,8 @@ export class TerminalManager extends EventEmitter {
   }
 
   private emitSession(s: LiveSession): void {
+    // Už odebraná relace (terminate) nesmí „ožít“ v klientech pozdní událostí, např. z onPtyExit.
+    if (this.sessions.get(s.rec.id) !== s) return;
     this.emit('session', this.info(s));
   }
 
@@ -251,9 +255,19 @@ export class TerminalManager extends EventEmitter {
     }
   }
 
-  async createShell(projectId: string, opts: { name?: string; cols?: number; rows?: number }): Promise<TerminalSessionInfo> {
+  async createShell(
+    projectId: string,
+    opts: { name?: string; cols?: number; rows?: number; cwd?: string },
+  ): Promise<TerminalSessionInfo> {
     this.requireTmux();
-    const cwd = await this.projects.resolveRoot(projectId);
+    const root = await this.projects.resolveRoot(projectId);
+    let cwd = root;
+    if (opts.cwd) {
+      // Pracovní adresář jen uvnitř projektu (stejná kontrola jako souborové API).
+      const { real } = await new PathGuard(root).resolveRead(opts.cwd);
+      if (!(await stat(real)).isDirectory()) throw new ApiError(400, 'NOT_A_DIRECTORY', 'Cesta není adresář.');
+      cwd = real;
+    }
     const liveAll = [...this.sessions.values()].filter((s) => s.live);
     const liveProject = liveAll.filter((s) => s.rec.projectId === projectId);
     if (liveAll.length >= this.opts.limits.maxSessionsTotal) {
@@ -432,6 +446,8 @@ export class TerminalManager extends EventEmitter {
     } catch {
       exists = false;
     }
+    // Mezitím odebráno přes terminate() – to už klienty odpojilo a poslalo session-removed.
+    if (this.sessions.get(s.rec.id) !== s) return;
     if (!exists) {
       if (!s.rec.exited) {
         s.rec.exited = true;

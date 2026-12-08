@@ -1,7 +1,7 @@
 # WSL Studio – návrh implementace
 
 **Vstupy:** `docs/WSL-Studio-zadani.md`, `docs/WSL-Studio-vizualizace.png`
-**Stav:** etapy 0 a 1 implementovány a otestovány (viz `docs/acceptance.md`), etapy 2–6 jsou zatím jen návrh
+**Stav:** etapy 0, 1 a 2 implementovány a otestovány (viz `docs/acceptance.md`), etapy 3–6 jsou zatím jen návrh.
 **Datum:** 2026-12-07
 
 Dokument prochází zadání bod po bodu a ke každému uvádí konkrétní technické rozhodnutí, způsob implementace, rizika a způsob ověření. Číslování sekcí odpovídá zadání tam, kde to dává smysl.

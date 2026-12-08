@@ -24,6 +24,13 @@ export const ERROR_CODES = [
   'PTY_UNAVAILABLE',
   'SLOW_CLIENT',
   'CONFIRMATION_REQUIRED',
+  'REVISION_CONFLICT',
+  'SYMLINK_NOT_SUPPORTED',
+  'ENTRY_EXISTS',
+  'NOT_A_FILE',
+  'READ_ONLY_PATH',
+  'FILE_TOO_LARGE',
+  'NOT_TEXT',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

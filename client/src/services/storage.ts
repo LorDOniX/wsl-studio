@@ -14,21 +14,34 @@ export function loadPref<T>(key: string, schema: z.ZodType<T>, fallback: T): T {
   }
 }
 
-const timers = new Map<string, number>();
+const pending = new Map<string, { timer: number; value: unknown }>();
+
+function write(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(PREFIX + key, JSON.stringify(value));
+  } catch {
+    /* plné úložiště – ignorovat */
+  }
+}
 
 /** Uloží hodnotu s debounce (ms). */
 export function savePref(key: string, value: unknown, debounceMs = 250): void {
-  const prev = timers.get(key);
-  if (prev) clearTimeout(prev);
-  timers.set(
-    key,
-    window.setTimeout(() => {
-      timers.delete(key);
-      try {
-        localStorage.setItem(PREFIX + key, JSON.stringify(value));
-      } catch {
-        /* plné úložiště – ignorovat */
-      }
-    }, debounceMs),
-  );
+  const prev = pending.get(key);
+  if (prev) clearTimeout(prev.timer);
+  const timer = window.setTimeout(() => {
+    pending.delete(key);
+    write(key, value);
+  }, debounceMs);
+  pending.set(key, { timer, value });
 }
+
+/** Zapíše všechny odložené hodnoty hned (zavření/reload stránky). */
+export function flushPrefs(): void {
+  for (const [key, { timer, value }] of pending) {
+    clearTimeout(timer);
+    write(key, value);
+  }
+  pending.clear();
+}
+
+window.addEventListener('pagehide', flushPrefs);

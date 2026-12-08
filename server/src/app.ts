@@ -21,6 +21,10 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerTerminalRoutes } from './routes/terminals.js';
 import { registerSystemRoutes } from './routes/system.js';
+import { registerFileRoutes } from './routes/files.js';
+import { IgnoreRules } from './services/ignore.js';
+import { SearchService } from './services/search-service.js';
+import { WatcherService } from './services/watcher-service.js';
 
 export const SERVER_VERSION = '0.1.0';
 
@@ -39,6 +43,9 @@ export interface AppContext {
   terminals: TerminalManager;
   events: EventsHub;
   health: HealthService;
+  ignore: IgnoreRules;
+  search: SearchService;
+  watcher: WatcherService;
 }
 
 export interface App {
@@ -72,13 +79,38 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
     shell: config.shell,
     limits: config.file.limits,
   });
-  const events = new EventsHub();
+  const ignore = new IgnoreRules(config.file.files.hide, config.file.files.exclude);
+  const search = new SearchService(ignore);
+  const watcher = new WatcherService(ignore);
+  // Watcher běží jen pro projekty, které nějaké okno odebírá (ref-count).
+  const events = new EventsHub({
+    onSubscribe: (projectId, reply) => {
+      void projects
+        .resolveRoot(projectId)
+        .then((root) => watcher.acquire(projectId, root))
+        .then(() => {
+          reply({ type: 'watch-status', projectId, ...watcher.statusOf(projectId) });
+          reply({ type: 'subscribed', projectId, watching: true });
+        })
+        .catch((err) => {
+          log.warn('watcher', `Projekt ${projectId} nelze sledovat: ${(err as Error).message}`);
+          reply({ type: 'subscribed', projectId, watching: false });
+        });
+    },
+    onUnsubscribe: (projectId) => watcher.release(projectId),
+  });
+  watcher.on('changes', (projectId: string, changes) => {
+    events.broadcastProject(projectId, { type: 'fs', projectId, changes });
+    void projects.resolveRoot(projectId).then((root) => search.invalidate(root)).catch(() => undefined);
+  });
+  watcher.on('resync', (projectId: string) => events.broadcastProject(projectId, { type: 'fs-resync', projectId }));
+  watcher.on('status', (projectId: string, st) => events.broadcastProject(projectId, { type: 'watch-status', projectId, ...st }));
   const health = new HealthService(SERVER_VERSION, {
     maxSessionsPerProject: config.file.limits.maxSessionsPerProject,
     maxSessionsTotal: config.file.limits.maxSessionsTotal,
   });
   const cookie = cookieName(config.port);
-  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health };
+  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher };
 
   terminals.on('session', (session) => events.broadcast({ type: 'session', session }));
   terminals.on('removed', ({ sessionId, projectId }) => events.broadcast({ type: 'session-removed', sessionId, projectId }));
@@ -169,6 +201,7 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   registerSystemRoutes(fastify, ctx);
   registerProjectRoutes(fastify, ctx);
   registerTerminalRoutes(fastify, ctx);
+  registerFileRoutes(fastify, ctx);
 
   const staticDir = config.staticDir;
   if (staticDir && existsSync(join(staticDir, 'index.html'))) {
@@ -200,6 +233,7 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
     },
     async close() {
       events.closeAll();
+      await watcher.closeAll();
       await terminals.shutdown();
       await fastify.close();
     },

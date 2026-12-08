@@ -1,11 +1,21 @@
 import { signal } from '@preact/signals';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 
 /* Jednoduchý modální systém: confirmDialog() / promptDialog() vracejí Promise. */
 
+export interface DialogChoice {
+  id: string;
+  label: string;
+  primary?: boolean;
+  danger?: boolean;
+}
+
 interface DialogRequest {
-  kind: 'confirm' | 'prompt';
+  /** Unikátní pro každé otevření – tělo dialogu se pro nový požadavek vytvoří znovu. */
+  id: number;
+  kind: 'confirm' | 'prompt' | 'choice';
+  choices?: DialogChoice[];
   title: string;
   message?: ComponentChildren;
   confirmLabel: string;
@@ -16,17 +26,33 @@ interface DialogRequest {
 }
 
 const current = signal<DialogRequest | null>(null);
+let nextId = 1;
+const open = (r: Omit<DialogRequest, 'id'>) => (current.value = { ...r, id: nextId++ });
 
 export function confirmDialog(o: { title: string; message?: ComponentChildren; confirmLabel?: string; danger?: boolean }): Promise<boolean> {
   return new Promise((resolve) => {
-    current.value = {
+    open({
       kind: 'confirm',
       title: o.title,
       message: o.message,
       confirmLabel: o.confirmLabel ?? 'Potvrdit',
       danger: o.danger,
       resolve: (v) => resolve(v === true),
-    };
+    });
+  });
+}
+
+/** Dialog s vlastními volbami; vrací id volby, nebo null při zrušení. */
+export function choiceDialog(o: { title: string; message?: ComponentChildren; choices: DialogChoice[] }): Promise<string | null> {
+  return new Promise((resolve) => {
+    open({
+      kind: 'choice',
+      title: o.title,
+      message: o.message,
+      confirmLabel: '',
+      choices: o.choices,
+      resolve: (v) => resolve(typeof v === 'string' ? v : null),
+    });
   });
 }
 
@@ -38,7 +64,7 @@ export function promptDialog(o: {
   validate?: (v: string) => string | null;
 }): Promise<string | null> {
   return new Promise((resolve) => {
-    current.value = {
+    open({
       kind: 'prompt',
       title: o.title,
       message: o.message,
@@ -46,7 +72,7 @@ export function promptDialog(o: {
       confirmLabel: o.confirmLabel ?? 'OK',
       validate: o.validate,
       resolve: (v) => resolve(typeof v === 'string' ? v : null),
-    };
+    });
   });
 }
 
@@ -73,24 +99,29 @@ export function Modal({ title, children, onClose, wide }: { title: string; child
 
 export function DialogHost() {
   const req = current.value;
-  const [value, setValue] = useState('');
+  return req ? <DialogBody key={req.id} req={req} /> : null;
+}
+
+function DialogBody({ req }: { req: DialogRequest }) {
+  // Počáteční hodnota přímo ve stavu (ne až v efektu) – jinak by efekt po vykreslení
+  // přepsal, co uživatel stihl napsat, a krátce by byla vidět hodnota z předchozího dialogu.
+  const [value, setValue] = useState(req.initial ?? '');
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const okRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    if (!req) return;
-    setValue(req.initial ?? '');
-    setError(null);
-    window.setTimeout(() => {
-      if (req.kind === 'prompt') {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      } else okRef.current?.focus();
-    }, 0);
-  }, [req]);
+  // Fokus a výběr synchronně hned po vložení do DOM (žádný časovač, který by se trefil do psaní).
+  useLayoutEffect(() => {
+    if (req.kind !== 'prompt') return okRef.current?.focus();
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    // u názvu souboru označit jen část před příponou
+    const dot = el.value.lastIndexOf('.');
+    if (dot > 0) el.setSelectionRange(0, dot);
+    else el.select();
+  }, []);
 
-  if (!req) return null;
   const close = (v: string | boolean | null) => {
     current.value = null;
     req.resolve(v);
@@ -98,6 +129,7 @@ export function DialogHost() {
   const submit = (e?: Event) => {
     e?.preventDefault();
     if (req.kind === 'confirm') return close(true);
+    if (req.kind === 'choice') return;
     const v = value.trim();
     const err = req.validate?.(v) ?? (v ? null : 'Hodnota nesmí být prázdná.');
     if (err) return setError(err);
@@ -114,7 +146,7 @@ export function DialogHost() {
               ref={inputRef}
               class="input"
               value={value}
-              maxLength={100}
+              maxLength={255}
               onInput={(e) => setValue((e.target as HTMLInputElement).value)}
             />
             {error && <div class="field-error">{error}</div>}
@@ -124,9 +156,23 @@ export function DialogHost() {
           <button type="button" class="btn" onClick={() => close(req.kind === 'confirm' ? false : null)}>
             Zrušit
           </button>
-          <button ref={okRef} type="submit" class={`btn ${req.danger ? 'btn-danger' : 'btn-primary'}`}>
-            {req.confirmLabel}
-          </button>
+          {req.kind === 'choice' ? (
+            req.choices!.map((c, i) => (
+              <button
+                key={c.id}
+                ref={i === 0 ? okRef : undefined}
+                type="button"
+                class={`btn${c.primary ? ' btn-primary' : ''}${c.danger ? ' btn-danger' : ''}`}
+                onClick={() => close(c.id)}
+              >
+                {c.label}
+              </button>
+            ))
+          ) : (
+            <button ref={okRef} type="submit" class={`btn ${req.danger ? 'btn-danger' : 'btn-primary'}`}>
+              {req.confirmLabel}
+            </button>
+          )}
         </div>
       </form>
     </Modal>

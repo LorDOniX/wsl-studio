@@ -1,14 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import {
-  api,
-  connectTerminal,
-  createProject,
-  startTestServer,
-  tmuxHasSession,
-  type TestEnv,
-} from '../helpers/server.js';
+import WebSocket from 'ws';
+import { api, connectTerminal, createProject, startTestServer, ticket, tmuxHasSession, type TestEnv } from '../helpers/server.js';
 
 let env: TestEnv;
 let projectId: string;
@@ -20,6 +14,11 @@ beforeAll(async () => {
 afterAll(async () => {
   await env.cleanup();
 });
+
+interface TmuxLike {
+  killSession(n: string): Promise<void>;
+  hasSession(n: string): Promise<boolean>;
+}
 
 async function newSession(name?: string) {
   const r = await api(env, 'POST', `/api/projects/${projectId}/terminals`, name ? { name } : {});
@@ -151,10 +150,70 @@ describe('terminál přes tmux + node-pty', () => {
     expect(noConfirm.status).toBe(400);
     const t = await connectTerminal(env, s.id);
     await t.waitMessage((m) => m.type === 'status', 'status');
-    const r = await api(env, 'DELETE', `/api/terminals/${s.id}`, { confirm: true });
+    const r = await api(env, 'DELETE', `/api/terminals/${s.id}`, {
+      confirm: true,
+    });
     expect(r.status).toBe(200);
     await t.waitMessage((m) => m.type === 'exit', 'exit');
     expect(tmuxHasSession(env.tmuxSocket, s.tmuxName)).toBe(false);
+  });
+
+  it('po terminate s připojeným klientem relace „neožije“ pozdní událostí session', async () => {
+    const t0 = await ticket(env, 'events');
+    const ev = new WebSocket(`ws://127.0.0.1:${env.port}/ws/events?ticket=${t0}`, {
+      headers: { origin: env.origin, cookie: env.cookie },
+    });
+    const msgs: any[] = [];
+    ev.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    await new Promise((r) => ev.once('open', r));
+
+    // Vynutit souběh z pomalejšího stroje: konec PTY se zpracuje dřív, než doběhne kill-session,
+    // a kontrola has-session v onPtyExit skončí až po tom, co terminate() relaci odebral.
+    const tmux = (env.app.ctx.terminals as unknown as { tmux: TmuxLike }).tmux;
+    const orig = {
+      kill: tmux.killSession.bind(tmux),
+      has: tmux.hasSession.bind(tmux),
+    };
+    const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+    let hasCalls = 0;
+    tmux.killSession = async (n) => {
+      await orig.kill(n);
+      await sleep(200);
+    };
+    tmux.hasSession = async (n) => {
+      hasCalls++;
+      const r = await orig.has(n);
+      await sleep(400);
+      return r;
+    };
+    try {
+      for (let i = 0; i < 3; i++) {
+        const s = await newSession(`duch-${i}`);
+        const t = await connectTerminal(env, s.id);
+        await t.waitMessage((m) => m.type === 'status', 'status');
+        const r = await api(env, 'DELETE', `/api/terminals/${s.id}`, {
+          confirm: true,
+        });
+        expect(r.status).toBe(200);
+        await new Promise((res) => setTimeout(res, 700)); // pozdní onPtyExit / reconcile
+        const removedAt = msgs.findIndex((m) => m.type === 'session-removed' && m.sessionId === s.id);
+        expect(removedAt).toBeGreaterThanOrEqual(0);
+        expect(msgs.slice(removedAt + 1).filter((m) => m.type === 'session' && m.session.id === s.id)).toEqual([]);
+        const list = await api(env, 'GET', `/api/projects/${projectId}/terminals`);
+        expect(list.body.sessions.some((x: { id: string }) => x.id === s.id)).toBe(false);
+        // Opakované smazání → 404 (klient ho bere jako „už smazáno“).
+        const again = await api(env, 'DELETE', `/api/terminals/${s.id}`, {
+          confirm: true,
+        });
+        expect(again.status).toBe(404);
+        expect(again.body.error.code).toBe('SESSION_NOT_FOUND');
+      }
+      expect(hasCalls).toBeGreaterThan(0); // souběh opravdu nastal
+    } finally {
+      tmux.killSession = orig.kill;
+      tmux.hasSession = orig.has;
+    }
+    ev.close();
   });
 
   it('exit v shellu → relace exited a klient dostane exit', async () => {

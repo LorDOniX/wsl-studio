@@ -30,6 +30,7 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     sourcemap: true,
-    chunkSizeWarningLimit: 4000,
+    // Monaco (~4,1 MB) je samostatný, líně načítaný chunk – lokální IDE, ne veřejný web.
+    chunkSizeWarningLimit: 4500,
   },
 });

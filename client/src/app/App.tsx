@@ -11,7 +11,6 @@ import {
   PanelRight,
   LogOut,
   Code2,
-  RefreshCw,
   ExternalLink,
 } from 'lucide-preact';
 import {
@@ -21,10 +20,8 @@ import {
   bootstrapAuth,
   createTerminal,
   events,
-  health,
   layout,
   logout,
-  refreshHealth,
   setLayout,
   DEFAULT_LAYOUT,
   type Layout,
@@ -35,6 +32,12 @@ import { Toasts } from '../components/Toasts';
 import { ProjectPicker } from '../features/projects/ProjectPicker';
 import { TerminalPanel } from '../features/terminal/TerminalPanel';
 import { StatusBar, ConnectionPill } from '../features/statusbar/StatusBar';
+import { EditorArea } from '../features/editor/EditorArea';
+import { Explorer } from '../features/explorer/Explorer';
+import { SearchView, searchFocusTick } from '../features/search/SearchView';
+import { ProblemsPanel } from '../features/problems/ProblemsPanel';
+import { ContextMenuHost } from '../components/ContextMenu';
+import { activeKey, problems, saveFile } from '../features/editor/editor-store';
 
 export function App() {
   useEffect(() => {
@@ -47,6 +50,7 @@ export function App() {
     <>
       <Workbench />
       <DialogHost />
+      <ContextMenuHost />
       <Toasts />
     </>
   );
@@ -76,7 +80,20 @@ function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest('.xterm')) return;
+      const key = e.key.toLowerCase();
+      // Ctrl+S mimo Monaco (např. v Exploreru) – uložit aktivní soubor, ne stránku prohlížeče.
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && key === 's' && !target?.closest('.xterm')) {
+        e.preventDefault();
+        if (!target?.closest('.monaco-editor') && activeKey.value) void saveFile(activeKey.value);
+        return;
+      }
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && key === 'p' && !target?.closest('.xterm')) {
+        e.preventDefault();
+        setLayout({ sidebarVisible: true, activeView: 'search' });
+        searchFocusTick.value++;
+        return;
+      }
+      if (target?.closest('.xterm') || target?.closest('.monaco-editor')) return;
       const l = layout.value;
       if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
         setLayout({ sidebarVisible: !l.sidebarVisible });
@@ -180,7 +197,7 @@ function TopBar() {
 
 const RAIL: { id: Layout['activeView']; label: string; icon: typeof Files; ready: boolean; stage?: string }[] = [
   { id: 'explorer', label: 'Průzkumník', icon: Files, ready: true },
-  { id: 'search', label: 'Hledání', icon: Search, ready: false, stage: 'etapa 2' },
+  { id: 'search', label: 'Hledání (Ctrl+P)', icon: Search, ready: true },
   { id: 'git', label: 'Git', icon: GitBranch, ready: false, stage: 'etapa 4' },
   { id: 'run', label: 'Spouštění a úlohy', icon: Play, ready: false, stage: 'etapa 3' },
   { id: 'agents', label: 'AI agenti', icon: Bot, ready: false, stage: 'etapa 5' },
@@ -214,30 +231,8 @@ function ActivityRail() {
 }
 
 function SideBar() {
-  const p = activeProject.value;
-  return (
-    <aside class="sidebar">
-      <div class="pane-header">
-        <span>Průzkumník</span>
-      </div>
-      <div class="sidebar-body">
-        {p ? (
-          <>
-            <div class="project-card">
-              <div class="project-name">{p.name}</div>
-              <div class="muted small break">{p.root}</div>
-              {!p.available && <div class="field-error">Adresář projektu neexistuje.</div>}
-            </div>
-            <div class="placeholder small">
-              Strom souborů, editor a sledování změn přibudou v etapě 2. Soubory zatím můžeš procházet v terminálu.
-            </div>
-          </>
-        ) : (
-          <div class="placeholder small">Vyber projekt v horní liště nebo přidej nový přes „Projekt ▾ → Přidat projekt…“.</div>
-        )}
-      </div>
-    </aside>
-  );
+  const view = layout.value.activeView;
+  return <aside class="sidebar">{view === 'search' ? <SearchView /> : <Explorer />}</aside>;
 }
 
 function MainArea() {
@@ -288,78 +283,6 @@ function TopRow() {
   );
 }
 
-function ToolRow({ label, status }: { label: string; status: { available: boolean; version: string | null; error?: string } | undefined }) {
-  if (!status) return null;
-  return (
-    <tr>
-      <td>{label}</td>
-      <td class={status.available ? 'ok-text' : 'error-text'}>
-        {status.available ? `✓ ${status.version ?? 'dostupné'}` : `✕ ${status.error ?? 'nedostupné'}`}
-      </td>
-    </tr>
-  );
-}
-
-function EditorArea() {
-  const h = health.value;
-  return (
-    <section class="editor-area">
-      <div class="tabbar">
-        <div class="tab active">Vítej</div>
-      </div>
-      <div class="welcome">
-        <h2>WSL Studio</h2>
-        <p class="muted">
-          Hotový je terminál nad tmux (etapa 1). Editor Monaco, strom souborů, náhled a Git přibudou v dalších etapách.
-        </p>
-        <div class="welcome-cols">
-          <div>
-            <h3>Stav backendu</h3>
-            {h ? (
-              <table class="kv">
-                <tbody>
-                  <tr>
-                    <td>Distribuce</td>
-                    <td>{h.wslDistro ?? h.osName ?? 'neznámá'}</td>
-                  </tr>
-                  <tr>
-                    <td>Node (backend)</td>
-                    <td>{h.node}</td>
-                  </tr>
-                  <ToolRow label="node-pty" status={h.tools.nodePty} />
-                  <ToolRow label="tmux" status={h.tools.tmux} />
-                  <ToolRow label="git" status={h.tools.git} />
-                  <ToolRow label="ripgrep (rg)" status={h.tools.rg} />
-                </tbody>
-              </table>
-            ) : (
-              <p class="muted">Načítám…</p>
-            )}
-            <button class="btn btn-small" onClick={() => void refreshHealth(true)}>
-              <RefreshCw size={13} /> Znovu zkontrolovat
-            </button>
-          </div>
-          <div>
-            <h3>Klávesové zkratky</h3>
-            <table class="kv">
-              <tbody>
-                <tr><td>Ctrl+Shift+`</td><td>nový terminál</td></tr>
-                <tr><td>Ctrl+B / Ctrl+J</td><td>postranní / spodní panel</td></tr>
-                <tr><td>Ctrl+Alt+P</td><td>náhled</td></tr>
-                <tr><td>Ctrl+C (s výběrem)</td><td>kopírovat z terminálu</td></tr>
-                <tr><td>Ctrl+V, Ctrl+Shift+V</td><td>vložit do terminálu</td></tr>
-              </tbody>
-            </table>
-            <p class="muted small">
-              Prohlížeč si rezervuje některé zkratky (Ctrl+W, Ctrl+T, Ctrl+N), takže k terminálu se nedostanou.
-            </p>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
 function PreviewArea() {
   return (
     <section class="preview-area">
@@ -383,13 +306,14 @@ function PreviewArea() {
 const BOTTOM_TABS: { id: Layout['bottomTab'] | 'debug'; label: string; ready: boolean; note?: string }[] = [
   { id: 'terminal', label: 'Terminál', ready: true },
   { id: 'git', label: 'Git', ready: false, note: 'etapa 4' },
-  { id: 'problems', label: 'Problémy', ready: false, note: 'etapa 2 (Monaco)' },
+  { id: 'problems', label: 'Problémy', ready: true },
   { id: 'output', label: 'Výstup', ready: false, note: 'etapa 6' },
   { id: 'debug', label: 'Ladění', ready: false, note: 'debugger (DAP) je plánován až po v1' },
 ];
 
 function BottomPanel() {
   const l = layout.value;
+  const problemCount = problems.value.filter((p) => p.projectId === activeProject.value?.id).length;
   return (
     <section class="bottom-panel">
       <div class="panel-tabs" role="tablist">
@@ -404,13 +328,18 @@ function BottomPanel() {
             onClick={() => t.id !== 'debug' && setLayout({ bottomTab: t.id })}
           >
             {t.label}
+            {t.id === 'problems' && problemCount > 0 && <span class="count-badge">{problemCount}</span>}
           </button>
         ))}
         <div class="topbar-spacer" />
         {events.value?.state.value === 'reconnecting' && <span class="warn-text small">⟳ obnovuji spojení s backendem…</span>}
       </div>
       <div class="panel-body">
-        <TerminalPanel />
+        {/* Terminály zůstávají připojené i na jiných záložkách panelu. */}
+        <div class="panel-page" style={{ display: l.bottomTab === 'terminal' ? 'flex' : 'none' }}>
+          <TerminalPanel />
+        </div>
+        {l.bottomTab === 'problems' && <ProblemsPanel />}
       </div>
     </section>
   );

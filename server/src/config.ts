@@ -6,6 +6,9 @@ import { log } from './log.js';
 
 export const CONFIG_SCHEMA_VERSION = 1;
 
+export const DEFAULT_HIDE = ['.git', '.DS_Store', 'Thumbs.db'];
+export const DEFAULT_EXCLUDE = ['node_modules', 'dist', 'build', 'coverage', '.cache', '.next', '.nuxt', '.turbo', '.vite', '.parcel-cache', '__pycache__', '.venv'];
+
 export const ConfigFileSchema = z.object({
   schemaVersion: z.literal(CONFIG_SCHEMA_VERSION),
   /** Povolené kořeny projektů (lze použít ~). Aplikace nic mimo ně neregistruje. */
@@ -14,6 +17,16 @@ export const ConfigFileSchema = z.object({
   port: z.number().int().min(1024).max(65535).default(4170),
   /** Shell pro nové terminály. Prázdné = $SHELL nebo /bin/bash. */
   shell: z.string().default(''),
+  files: z
+    .object({
+      /** Max. velikost textového souboru otevíraného v editoru (bajty). */
+      maxTextBytes: z.number().int().min(1024).max(50 * 1024 * 1024).default(5 * 1024 * 1024),
+      /** Vzory skryté v Exploreru i hledání (název nebo relativní glob). */
+      hide: z.array(z.string().min(1).max(200)).max(200).default(DEFAULT_HIDE),
+      /** Vzory zobrazené šedě, nesledované watcherem a vynechané z hledání. */
+      exclude: z.array(z.string().min(1).max(200)).max(200).default(DEFAULT_EXCLUDE),
+    })
+    .default({ maxTextBytes: 5 * 1024 * 1024, hide: DEFAULT_HIDE, exclude: DEFAULT_EXCLUDE }),
   limits: z
     .object({
       maxSessionsPerProject: z.number().int().min(1).max(100).default(20),
@@ -56,6 +69,7 @@ function defaultConfig(): ConfigFile {
     projectRoots: ['~/projekty', '~/projects'],
     port: 4170,
     shell: '',
+    files: { maxTextBytes: 5 * 1024 * 1024, hide: DEFAULT_HIDE, exclude: DEFAULT_EXCLUDE },
     limits: { maxSessionsPerProject: 20, maxSessionsTotal: 60, maxClientsPerSession: 4 },
   };
 }

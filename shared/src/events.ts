@@ -1,4 +1,4 @@
-import type { TerminalSessionInfo, HealthInfo } from './types.js';
+import type { TerminalSessionInfo, HealthInfo, FsChange } from './types.js';
 
 /** Události posílané serverem přes /ws/events. Každá má rostoucí `seq`. */
 export type ServerEvent =
@@ -6,6 +6,11 @@ export type ServerEvent =
   | { type: 'session'; seq: number; session: TerminalSessionInfo }
   | { type: 'session-removed'; seq: number; sessionId: string; projectId: string }
   | { type: 'projects-changed'; seq: number }
-  | { type: 'health'; seq: number; health: HealthInfo };
+  | { type: 'health'; seq: number; health: HealthInfo }
+  | { type: 'fs'; seq: number; projectId: string; changes: FsChange[] }
+  | { type: 'fs-resync'; seq: number; projectId: string }
+  | { type: 'watch-status'; seq: number; projectId: string; mode: 'native' | 'polling' | 'off'; warning: string | null }
+  /** Odběr projektu je aktivní (watcher dokončil počáteční průchod) – klient si dorovná stav, změny z mezidobí by jinak chyběly. */
+  | { type: 'subscribed'; seq: number; projectId: string; watching: boolean };
 
 export type ServerEventPayload = ServerEvent extends infer E ? (E extends { seq: number } ? Omit<E, 'seq'> : never) : never;

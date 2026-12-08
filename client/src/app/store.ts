@@ -1,7 +1,7 @@
 import { computed, effect, signal } from '@preact/signals';
 import { z } from 'zod';
 import type { HealthInfo, ProjectInfo, ServerEvent, TerminalSessionInfo } from '@wsls/shared';
-import { api, errorMessage, onUnauthorized } from '../services/api';
+import { api, ApiRequestError, errorMessage, onUnauthorized } from '../services/api';
 import { EventsClient } from '../services/events';
 import { loadPref, savePref } from '../services/storage';
 
@@ -174,6 +174,20 @@ export function selectProject(id: string | null): void {
 
 /* ---------------- události ---------------- */
 
+/** Odběratelé souborových událostí (editor, Explorer) – bez cyklických importů. */
+type FsListener = {
+  changes?: (projectId: string, changes: import('@wsls/shared').FsChange[]) => void;
+  resync?: (projectId: string) => void;
+};
+const fsListeners = new Set<FsListener>();
+export function onFsEvents(l: FsListener): () => void {
+  fsListeners.add(l);
+  return () => fsListeners.delete(l);
+}
+export const watchStatus = signal<Record<string, { mode: 'native' | 'polling' | 'off'; warning: string | null }>>({});
+/** Počítadlo zvýšené při (re)synchronizaci – komponenty si podle něj obnoví data. */
+export const resyncTick = signal(0);
+
 function onEvent(e: ServerEvent): void {
   switch (e.type) {
     case 'session': {
@@ -183,8 +197,7 @@ function onEvent(e: ServerEvent): void {
       break;
     }
     case 'session-removed':
-      sessions.value = sessions.value.filter((s) => s.id !== e.sessionId);
-      closeSessionView(e.sessionId);
+      removeSessionLocally(e.sessionId);
       break;
     case 'projects-changed':
       void refreshProjects();
@@ -192,6 +205,19 @@ function onEvent(e: ServerEvent): void {
     case 'health':
       health.value = e.health;
       break;
+    case 'fs':
+      for (const l of fsListeners) l.changes?.(e.projectId, e.changes);
+      break;
+    case 'fs-resync':
+    case 'subscribed':
+      for (const l of fsListeners) l.resync?.(e.projectId);
+      break;
+    case 'watch-status': {
+      const prev = watchStatus.value[e.projectId];
+      watchStatus.value = { ...watchStatus.value, [e.projectId]: { mode: e.mode, warning: e.warning } };
+      if (e.warning && e.warning !== prev?.warning) notify('warn', e.warning, 10000);
+      break;
+    }
   }
 }
 
@@ -199,6 +225,9 @@ function resync(): void {
   void refreshProjects();
   void refreshSessions();
   void refreshHealth();
+  resyncTick.value++;
+  const pid = activeProjectId.value;
+  if (pid) for (const l of fsListeners) l.resync?.(pid);
 }
 
 /** Klient /ws/events (signál, aby se komponenty překreslily po jeho vytvoření). */
@@ -263,9 +292,9 @@ export async function logout(): Promise<void> {
 
 /* ---------------- akce s relacemi ---------------- */
 
-export async function createTerminal(projectId: string): Promise<void> {
+export async function createTerminal(projectId: string, cwd?: string): Promise<void> {
   try {
-    const r = await api<{ session: TerminalSessionInfo }>('POST', `/api/projects/${projectId}/terminals`, {});
+    const r = await api<{ session: TerminalSessionInfo }>('POST', `/api/projects/${projectId}/terminals`, cwd ? { cwd } : {});
     if (!sessions.value.some((s) => s.id === r.session.id)) sessions.value = [...sessions.value, r.session];
     openSession(r.session.id);
     if (!layout.value.panelVisible) setLayout({ panelVisible: true, bottomTab: 'terminal' });
@@ -282,11 +311,18 @@ export async function renameTerminal(id: string, name: string): Promise<void> {
   }
 }
 
+function removeSessionLocally(id: string): void {
+  sessions.value = sessions.value.filter((s) => s.id !== id);
+  closeSessionView(id);
+}
+
 export async function terminateTerminal(id: string): Promise<void> {
   try {
     await api('DELETE', `/api/terminals/${id}`, { confirm: true });
-    closeSessionView(id);
+    removeSessionLocally(id);
   } catch (err) {
+    // Server relaci nezná (už byla odebrána) → jen uklidit seznam, ne hlásit chybu.
+    if (err instanceof ApiRequestError && err.code === 'SESSION_NOT_FOUND') return removeSessionLocally(id);
     notifyError('Ukončení relace', err);
   }
 }

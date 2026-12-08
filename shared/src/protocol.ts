@@ -70,6 +70,8 @@ export const PatchProjectRequest = z.object({
 
 export const CreateTerminalRequest = z.object({
   name: z.string().trim().min(1).max(60).optional(),
+  /** relativní cesta adresáře v projektu (výchozí kořen) */
+  cwd: z.string().max(4096).optional(),
   cols: cols.optional(),
   rows: rows.optional(),
 });
@@ -84,4 +86,30 @@ export const TerminalAttachQuery = z.object({
   ticket: z.string().min(16).max(128),
   cols: z.coerce.number().pipe(cols).optional(),
   rows: z.coerce.number().pipe(rows).optional(),
+});
+
+/* ---------- soubory ---------- */
+const relPath = z.string().max(4096);
+
+export const WriteFileRequest = z.object({
+  path: relPath.min(1),
+  content: z.string(),
+  /** revize, ze které buffer vychází; null = soubor nesmí existovat (vytvoření) */
+  expectedRevision: z.string().min(1).max(64).nullable(),
+  bom: z.boolean().optional(),
+});
+
+export const CreateEntryRequest = z.object({
+  path: relPath.min(1),
+  kind: z.enum(['file', 'dir']),
+});
+
+export const RenameEntryRequest = z.object({
+  from: relPath.min(1),
+  to: relPath.min(1),
+});
+
+export const DeleteEntryRequest = z.object({
+  path: relPath.min(1),
+  confirm: z.literal(true),
 });

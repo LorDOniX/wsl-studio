@@ -13,11 +13,11 @@ Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeč
 |---|---|---|
 | 0 – Základ | repo, backend, sdílené typy, layout, autentizace | **hotovo** |
 | 1 – Terminál | xterm.js, node-pty, WS, tmux, reconnect, více relací | **hotovo** |
-| 2 – Soubory/editor | Explorer, Monaco, watcher, konflikty | čeká |
+| 2 – Soubory/editor | Explorer, Monaco, watcher, konflikty, hledání názvů souborů (Ctrl+P), Problémy | **hotovo** |
 | 3 – Run/preview | npm skripty, preview, HMR | čeká |
 | 4 – Git | status, diff, stage, commit | čeká |
 | 5 – Agenti | Codex, Claude Code | čeká |
-| 6 – Stabilizace | hledání, Problémy, Výstup, zátěž | čeká |
+| 6 – Stabilizace | fulltextové hledání, Výstup, zátěž | čeká |
 
 Ovládací prvky dalších etap jsou v UI vidět (podle mockupu), ale jsou neaktivní a tooltip uvádí, ve které etapě přibudou.
 
@@ -79,12 +79,20 @@ Ctrl+C na `npm start` / `npm run dev` ukončí jen backend. Terminálové relace
   "projectRoots": ["~/projekty", "~/projects"],
   "port": 4170,
   "shell": "",
+  "files": {
+    "maxTextBytes": 5242880,
+    "hide": [".git", ".DS_Store", "Thumbs.db"],
+    "exclude": ["node_modules", "dist", "build", "coverage", ".cache", ".next", ".nuxt", ".turbo", ".vite", ".parcel-cache", "__pycache__", ".venv"]
+  },
   "limits": { "maxSessionsPerProject": 20, "maxSessionsTotal": 60, "maxClientsPerSession": 4 }
 }
 ```
 
 - `projectRoots` – jediné adresáře, ze kterých lze přidat projekt. Neexistující kořeny se v UI zobrazí jako nedostupné. Aplikace nic jiného neprohledává.
 - `shell` – prázdné znamená `$SHELL`, případně `/bin/bash`. Shell se spouští jako login shell, takže se načte nvm, PATH apod.
+- `files.hide` – položky, které Explorer vůbec nezobrazí.
+- `files.exclude` – položky, které Explorer zobrazí (zašedle), ale nesleduje je watcher a nehledá v nich Ctrl+P. Vzor bez `/` (např. `dist`) platí pro název kdekoli ve stromu, vzor s `/` (např. `packages/x/out`) pro cestu od kořene projektu. Syntaxe glob (picomatch).
+- `files.maxTextBytes` – větší soubory se v editoru neotevřou (zobrazí se jen informace).
 - Po změně konfigurace restartuj backend.
 
 Stav (`~/.local/state/wsl-studio/`, adresář `0700`, soubory `0600`) obsahuje `projects.json`, `sessions.json`, `auth.json` (jen SHA-256 hashe session), `bootstrap.json`, `bootstrap-url` a vygenerovaný `tmux.conf`.
@@ -107,6 +115,24 @@ npm run sessions                     # výpis
 tmux -L wsl-studio attach -t =wsls_… # připojení z běžného terminálu
 tmux -L wsl-studio kill-server       # ukončí všechny relace WSL Studio
 ```
+
+## Soubory a editor
+
+- **Explorer:** složky před soubory, české řazení. Kontextové menu nabízí nový soubor nebo složku, přejmenování (F2), smazání (Del), kopírování relativní či absolutní cesty a „Otevřít terminál zde“. Přesun funguje tažením, s potvrzením. Klávesnice: šipky, Enter.
+- **Mazání je trvalé** (žádný koš) a vždy vyžaduje potvrzení s počtem mazaných položek. Přejmenování ani přesun nikdy nepřepíše existující položku.
+- **Monaco editor** s barvením syntaxe pro běžné jazyky. Ctrl+S uloží, tečka v záložce značí neuložené změny. Automatické ukládání je ve výchozím stavu **vypnuté** a zapíná se v menu `⋯` nad editorem (ukládá 1 s po poslední změně).
+- **Konflikty:** každé uložení posílá revizi (hash obsahu), ze které buffer vznikl. Pokud se soubor mezitím změnil na disku (agent, `git checkout`, jiný editor), server zápis odmítne a editor ukáže banner s volbami *Porovnat* (diff disk ↔ buffer), *Načíst z disku*, *Přepsat disk mou verzí* (s potvrzením) a *Později*. Nic se nepřepíše potichu. Čisté (neuložené změny nemající) soubory se při externí změně načtou automaticky.
+- **Watcher** (chokidar/inotify) běží jen pro projekty otevřené v nějakém okně. Na `/mnt/c` (drvfs/9p) přepne na pomalejší polling a stavová lišta to ukáže. Při vyčerpání limitu inotify zobrazí varování, viz Řešení potíží.
+- **Obrázky** (png, jpg, gif, webp, svg, ico, bmp, avif) se zobrazí v prohlížeči obrázků. SVG se servíruje s `CSP: sandbox`, takže jeho skripty neběží. Binární a příliš velké soubory editor neotevře.
+- **Ctrl+P:** fuzzy hledání podle názvu souboru (přes `rg --files`, bez vyloučených složek; bez `rg` pomalejší průchod souborů). Fulltextové hledání v obsahu přibude v etapě 6.
+- **Problémy:** diagnostika Monaca pro **otevřené** soubory TS/JS/JSON/CSS/HTML. Jde o syntaxi a základní typovou kontrolu jednoho souboru, bez znalosti `node_modules` a `tsconfig` projektu (chyby „modul nenalezen“ se proto potlačují). Plnou kontrolu dá `npx tsc --noEmit` v terminálu.
+- **Stavová lišta:** řádek a sloupec, výběr, odsazení, kódování (UTF-8 / UTF-8 s BOM), konce řádků (LF/CRLF, při uložení se zachovají), jazyk. Verze TypeScriptu a Vite se zobrazí jen tehdy, pokud jsou nainstalované v `node_modules` projektu.
+
+Omezení:
+
+- Ukládá se atomicky (dočasný soubor → `fsync` → přejmenování) se zachováním práv souboru. Hardlink na uložený soubor tím ale přestane sdílet obsah. Symlink uvnitř projektu se ukládá do cíle, symlink mimo projekt se nedá otevřít ani zapsat.
+- Mezi kontrolou revize a zápisem je krátké okno (TOCTOU). Změna jiného procesu v těch několika milisekundách by se přepsala. Kontrola je ochrana proti běžným konfliktům, ne zámek.
+- Obsah `.git` je v Exploreru skrytý a souborové API do něj nedovolí zapisovat.
 
 ## Bezpečnost
 
@@ -137,7 +163,10 @@ Známá omezení:
 | `node-pty nelze načíst` | Používáš Linuxový Node z nvm (`which node` musí ukazovat do `~/.nvm`)? Nainstaluj `build-essential python3` a spusť `npm rebuild node-pty`. |
 | npm hlásí `install-scripts … not yet covered by allowScripts` | npm 12 spouští instalační skripty jen pro schválené balíčky (`allowScripts` v `package.json`). Po upgradu `node-pty`/`esbuild` je schval: `npm install-scripts approve node-pty esbuild`. |
 | `tmux není nainstalován` | `sudo apt install tmux` a restartuj backend |
-| `rg chybí` ve stavové liště | `sudo apt install ripgrep` (bude potřeba pro hledání v etapě 2/6) |
+| `rg chybí` ve stavové liště | `sudo apt install ripgrep` (Ctrl+P funguje i bez něj, ale pomaleji) |
+| Varování „Vyčerpán limit inotify“ | Zvyš limit: `echo fs.inotify.max_user_watches=524288 \| sudo tee /etc/sysctl.d/60-inotify.conf && sudo sysctl --system`, případně přidej velké složky do `files.exclude` |
+| Změny souborů z Windows (`/mnt/c/…`) se projeví se zpožděním | Na drvfs nefunguje inotify, používá se polling (interval 1,5 s). Projekty drž raději ve Linuxovém FS (`~/projekty`). |
+| Editor hlásí chyby importů nebo typů z knihoven | Diagnostika Monaca nezná `node_modules` ani `tsconfig`. Rozhodující je `npx tsc --noEmit`. |
 | Port 4170 je obsazený | Neběží už jiná instance? `ss -ltnp \| grep 4170`, případně `WSL_STUDIO_PORT=4180 npm start` |
 | Přihlašovací odkaz nefunguje | Platí 10 minut a jen jednou: `npm run token` |
 | Relace zmizely | Neběží tmux server: po `wsl --shutdown`, restartu Windows nebo `tmux kill-server` se relace neobnoví (jde o záměrné omezení). |
@@ -145,14 +174,14 @@ Známá omezení:
 ## Ověřené verze (2026-12-07)
 
 Node.js 24.2.0, npm 12.2.3, tmux 3.4, git 2.43.0, ripgrep 14.1.1, Ubuntu 24.04.5.
-Balíčky: fastify 5.12.8, @fastify/static 11.0.0, ws 8.23.1, node-pty 1.1.0, zod 4.6.7, preact 10.29.8, @preact/signals 2.11.4, @xterm/xterm 6.0.0 (addon-fit 0.11.0, addon-unicode11 0.9.0, addon-web-links 0.12.0, addon-webgl 0.19.0), lucide-preact 1.88.0, vite 8.4.1, typescript 5.9.3, tsx 4.23.15, vitest 5.1.2, @playwright/test 1.64.0.
+Balíčky: monaco-editor 0.58.0, chokidar 5.0.0, picomatch 4.0.7, fastify 5.12.8, @fastify/static 11.0.0, ws 8.23.1, node-pty 1.1.0, zod 4.6.7, preact 10.29.8, @preact/signals 2.11.4, @xterm/xterm 6.0.0 (addon-fit 0.11.0, addon-unicode11 0.9.0, addon-web-links 0.12.0, addon-webgl 0.19.0), lucide-preact 1.88.0, vite 8.4.1, typescript 5.9.3, tsx 4.23.15, vitest 5.1.2, @playwright/test 1.64.0.
 
 ## Struktura
 
 ```text
 shared/   sdílené typy, zod schémata protokolu, kódy chyb, normalizace cest
-server/   Fastify + ws backend (auth, projekty, tmux, terminal manager, události)
-client/   Preact UI (layout, xterm.js terminály, výběr projektu)
+server/   Fastify + ws backend (auth, projekty, tmux, terminal manager, soubory, watcher, hledání, události)
+client/   Preact UI (layout, xterm.js terminály, Explorer, Monaco editor, hledání, Problémy)
 scripts/  dev / token / sessions
 tests/    unit, integration (reálný tmux/PTY), e2e (Playwright)
 docs/     zadání, mockup, návrh, architektura, akceptační kritéria

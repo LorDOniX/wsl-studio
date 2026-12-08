@@ -28,6 +28,8 @@ async function waitForFile(path: string, re: RegExp, timeoutMs = 10_000): Promis
 }
 
 async function typeInTerminal(page: Page, text: string) {
+  // Během připojování terminál vstup záměrně zahazuje (nic se nefrontuje) → počkat na připojení.
+  await expect(page.locator('.terminal-view:visible .terminal-overlay')).toHaveCount(0, { timeout: 20_000 });
   const ta = page.locator('.terminal-view:visible .xterm-helper-textarea');
   await ta.focus();
   await page.keyboard.type(text);
