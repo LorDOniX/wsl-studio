@@ -9,6 +9,7 @@ let srv: E2EServer;
 let proj: string;
 let remote: string;
 let ctx: BrowserContext;
+let savedGitEnv: { global?: string; nosystem?: string } | undefined;
 let page: Page;
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env: process.env }).trim();
@@ -18,6 +19,7 @@ test.beforeAll(async () => {
   // Izolovaná konfigurace gitu pro test i pro server (dědí prostředí): identita, výchozí větev, žádné helpery.
   const gitconfig = join(srv.dir, 'gitconfig');
   await writeFile(gitconfig, '[user]\n\tname = E2E\n\temail = e2e@example.com\n[init]\n\tdefaultBranch = main\n');
+  savedGitEnv = { global: process.env.GIT_CONFIG_GLOBAL, nosystem: process.env.GIT_CONFIG_NOSYSTEM };
   process.env.GIT_CONFIG_GLOBAL = gitconfig;
   process.env.GIT_CONFIG_NOSYSTEM = '1';
   await srv.restart();
@@ -52,6 +54,14 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => {
   await ctx?.close();
   await srv?.stop();
+  // nenechat ukazovat GIT_CONFIG_GLOBAL na smazaný soubor dalším specům ve stejném workeru
+  for (const [k, v] of [
+    ['GIT_CONFIG_GLOBAL', savedGitEnv?.global],
+    ['GIT_CONFIG_NOSYSTEM', savedGitEnv?.nosystem],
+  ] as const) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
 });
 
 const gitRow = (mode: string, path: string) => page.locator(`.sidebar .git-row[data-git-mode="${mode}"][data-git-path="${path}"]`);

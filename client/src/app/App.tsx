@@ -1,31 +1,9 @@
 import { useEffect, useRef } from 'preact/hooks';
-import {
-  Files,
-  Search,
-  GitBranch,
-  Play,
-  Bot,
-  PanelLeft,
-  PanelBottom,
-  PanelRight,
-  LogOut,
-  Code2,
-} from 'lucide-preact';
-import {
-  activeProject,
-  authError,
-  authState,
-  bootstrapAuth,
-  createTerminal,
-  events,
-  layout,
-  logout,
-  setLayout,
-  DEFAULT_LAYOUT,
-  type Layout,
-} from './store';
+import { Files, Search, GitBranch, Play, Bot, PanelLeft, PanelBottom, PanelRight, LogOut, Code2 } from 'lucide-preact';
+import { activeProject, authError, authState, bootstrapAuth, createTerminal, events, layout, logout, setLayout, DEFAULT_LAYOUT, type Layout } from './store';
 import { Splitter } from '../components/Splitter';
 import { DialogHost, confirmDialog } from '../components/Dialog';
+import { GitDialogs } from '../features/git/GitDialogs';
 import { Toasts } from '../components/Toasts';
 import { ProjectPicker } from '../features/projects/ProjectPicker';
 import { TerminalPanel } from '../features/terminal/TerminalPanel';
@@ -33,7 +11,7 @@ import { StatusBar, ConnectionPill } from '../features/statusbar/StatusBar';
 import { EditorArea } from '../features/editor/EditorArea';
 import { Explorer } from '../features/explorer/Explorer';
 import { SearchView, searchFocusTick } from '../features/search/SearchView';
-import { searchMode } from '../features/search/content-search-store';
+import { replaceOpen, searchMode } from '../features/search/content-search-store';
 import { ProblemsPanel } from '../features/problems/ProblemsPanel';
 import { tscCount } from '../features/problems/tsc-store';
 import { ContextMenuHost } from '../components/ContextMenu';
@@ -44,6 +22,8 @@ import { OutputPanel } from '../features/output/OutputPanel';
 import { projectOutput } from '../features/run/run-store';
 import { GitView } from '../features/git/GitView';
 import { AgentsView } from '../features/agents/AgentsView';
+import { DockerView } from '../features/docker/DockerView';
+import { DockerIcon } from '../features/docker/DockerIcon';
 import { agentSessions, isAgentRunning } from '../features/agents/agents-store';
 import { gitChangeCount } from '../features/git/git-store';
 
@@ -57,6 +37,7 @@ export function App() {
   return (
     <>
       <Workbench />
+      <GitDialogs />
       <DialogHost />
       <ContextMenuHost />
       <Toasts />
@@ -106,6 +87,14 @@ function useShortcuts() {
         e.preventDefault();
         setLayout({ sidebarVisible: true, activeView: 'search' });
         searchMode.value = 'content';
+        searchFocusTick.value++;
+        return;
+      }
+      if (e.ctrlKey && e.shiftKey && !e.altKey && key === 'h' && !target?.closest('.xterm')) {
+        e.preventDefault();
+        setLayout({ sidebarVisible: true, activeView: 'search' });
+        searchMode.value = 'content';
+        replaceOpen.value = true;
         searchFocusTick.value++;
         return;
       }
@@ -164,8 +153,7 @@ const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(ma
 
 function TopBar() {
   const l = layout.value;
-  const toggle = (key: keyof Pick<Layout, 'sidebarVisible' | 'panelVisible' | 'previewVisible'>) =>
-    setLayout({ [key]: !l[key] } as Partial<Layout>);
+  const toggle = (key: keyof Pick<Layout, 'sidebarVisible' | 'panelVisible' | 'previewVisible'>) => setLayout({ [key]: !l[key] } as Partial<Layout>);
 
   return (
     <header class="topbar">
@@ -179,13 +167,28 @@ function TopBar() {
       <div class="topbar-spacer" />
       <RunControls />
       <div class="toggle-group" role="group" aria-label="Rozložení">
-        <button class={`icon-btn${l.sidebarVisible ? ' on' : ''}`} title="Postranní panel (Ctrl+B)" aria-pressed={l.sidebarVisible} onClick={() => toggle('sidebarVisible')}>
+        <button
+          class={`icon-btn${l.sidebarVisible ? ' on' : ''}`}
+          title="Postranní panel (Ctrl+B)"
+          aria-pressed={l.sidebarVisible}
+          onClick={() => toggle('sidebarVisible')}
+        >
           <PanelLeft size={17} />
         </button>
-        <button class={`icon-btn${l.panelVisible ? ' on' : ''}`} title="Spodní panel (Ctrl+J)" aria-pressed={l.panelVisible} onClick={() => toggle('panelVisible')}>
+        <button
+          class={`icon-btn${l.panelVisible ? ' on' : ''}`}
+          title="Spodní panel (Ctrl+J)"
+          aria-pressed={l.panelVisible}
+          onClick={() => toggle('panelVisible')}
+        >
           <PanelBottom size={17} />
         </button>
-        <button class={`icon-btn${l.previewVisible ? ' on' : ''}`} title="Náhled (Ctrl+Alt+P)" aria-pressed={l.previewVisible} onClick={() => toggle('previewVisible')}>
+        <button
+          class={`icon-btn${l.previewVisible ? ' on' : ''}`}
+          title="Náhled (Ctrl+Alt+P)"
+          aria-pressed={l.previewVisible}
+          onClick={() => toggle('previewVisible')}
+        >
           <PanelRight size={17} />
         </button>
       </div>
@@ -206,10 +209,11 @@ function TopBar() {
 
 const RAIL: { id: Layout['activeView']; label: string; icon: typeof Files; ready: boolean; stage?: string }[] = [
   { id: 'explorer', label: 'Průzkumník', icon: Files, ready: true },
-  { id: 'search', label: 'Hledání (Ctrl+P, Ctrl+Shift+F)', icon: Search, ready: true },
+  { id: 'search', label: 'Hledání (Ctrl+P, Ctrl+Shift+F, Ctrl+Shift+H)', icon: Search, ready: true },
   { id: 'git', label: 'Git', icon: GitBranch, ready: true },
   { id: 'run', label: 'Spouštění a úlohy', icon: Play, ready: true },
   { id: 'agents', label: 'AI agenti', icon: Bot, ready: true },
+  { id: 'docker', label: 'Docker', icon: DockerIcon as unknown as typeof Files, ready: true },
 ];
 
 /** Běžící agenti aktivního projektu (badge v railu). */
@@ -255,7 +259,9 @@ function ActivityRail() {
 function SideBar() {
   const view = layout.value.activeView;
   return (
-    <aside class="sidebar">{view === 'search' ? <SearchView /> : view === 'run' ? <RunView /> : view === 'git' ? <GitView /> : view === 'agents' ? <AgentsView /> : <Explorer />}</aside>
+    <aside class="sidebar">
+      {view === 'search' ? <SearchView /> : view === 'run' ? <RunView /> : view === 'git' ? <GitView /> : view === 'agents' ? <AgentsView /> : view === 'docker' ? <DockerView /> : <Explorer />}
+    </aside>
   );
 }
 

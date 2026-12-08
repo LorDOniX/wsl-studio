@@ -139,6 +139,8 @@ export interface ContentSearchMatch {
   cutEnd: boolean;
   /** rozsahy shod v `text` [od, do) */
   ranges: [number, number][];
+  /** počet shod v celém řádku (náhled jich u dlouhých řádků může ukázat méně) */
+  count: number;
 }
 
 export interface ContentSearchFile {
@@ -156,6 +158,37 @@ export interface ContentSearchResponse {
   elapsedMs: number;
 }
 
+export interface ContentReplaceFileResult {
+  path: string;
+  status: 'replaced' | 'skipped' | 'error';
+  /** počet provedených náhrad (u replaced), jinak nalezených shod */
+  count: number;
+  reason: string | null;
+}
+
+export interface ContentReplaceResponse {
+  results: ContentReplaceFileResult[];
+  replacedFiles: number;
+  replacedMatches: number;
+}
+
+/** Deklarace z node_modules a volby z tsconfigu pro IntelliSense Monaca (bez LSP). */
+export interface ProjectTypings {
+  /** použitý tsconfig (relativně k projektu), null = žádný */
+  tsconfig: string | null;
+  /** výsledné compilerOptions (včetně extends) ve tvaru tsconfigu; `baseUrl` relativně k projektu */
+  compilerOptions: Record<string, unknown> | null;
+  /** typescript = přes TypeScript projektu (s extends), raw = jen přečtený soubor (projekt nemá TypeScript) */
+  optionsSource: 'typescript' | 'raw' | null;
+  /** soubory s virtuální cestou v projektu (node_modules/<balíček>/…) */
+  files: { path: string; content: string }[];
+  packages: { name: string; version: string | null; files: number; bytes: number }[];
+  skipped: { name: string; reason: string }[];
+  truncated: boolean;
+  totalBytes: number;
+  elapsedMs: number;
+}
+
 /** Diagnostika z `tsc --noEmit`. */
 export interface TscDiagnostic {
   /** cesta relativní k projektu; null = globální chyba (bez souboru) nebo soubor mimo projekt (viz `file`) */
@@ -169,7 +202,11 @@ export interface TscDiagnostic {
   message: string;
 }
 
+/** `project` = `tsc --noEmit -p` pro každý tsconfig; `build` = jako `tsc -b` (reference v pořadí závislostí), výstupy jen v paměti */
+export type TscMode = 'project' | 'build';
+
 export interface TscRun {
+  mode: TscMode;
   /** použité tsconfigy (relativně k projektu) */
   configs: string[];
   startedAt: string;
@@ -187,7 +224,10 @@ export interface TscInfo {
   typescript: string | null;
   /** tsconfig*.json v kořeni projektu */
   configs: string[];
-  /** výchozí volba: u „solution“ tsconfig.json (files: [] + references) jeho reference */
+  /** tsconfigy z `configs`, které mají `references` (dá se na ně pustit build režim) */
+  buildConfigs: string[];
+  /** výchozí volba: tsconfig.json s referencemi → build režim, jinak tsc --noEmit -p */
+  defaultMode: TscMode;
   defaultConfigs: string[];
   run: TscRun | null;
 }
@@ -274,7 +314,7 @@ export interface OutputEntry {
   ts: string;
   projectId: string;
   level: OutputLevel;
-  source: 'run' | 'git' | 'agent' | 'tsc';
+  source: 'run' | 'git' | 'agent' | 'tsc' | 'replace';
   message: string;
   runId?: string;
 }
@@ -363,6 +403,108 @@ export interface GitOpResult {
   output: string;
   /** u commitu krátký hash */
   commit?: string;
+  /** adresář koše IDE, kam se přesunuly nesledované soubory */
+  trashDir?: string;
+}
+
+export interface GitStash {
+  /** pořadí (stash@{index}) – mění se s každým push/pop, proto se ověřuje i `hash` */
+  index: number;
+  hash: string;
+  message: string;
+  date: string;
+}
+
+/** Náhled „Srovnat s remote“ (git reset --hard @{upstream}) – co se ztratí. */
+export interface GitResetPreview {
+  branch: string;
+  upstream: string;
+  head: string;
+  upstreamHash: string;
+  /** lokální commity, které upstream nemá (po resetu zůstanou jen v reflogu) */
+  lost: { hash: string; subject: string }[];
+  lostTotal: number;
+  /** commity z upstreamu, které se tím přidají */
+  behind: number;
+  /** změněné sledované soubory (staged i unstaged) v projektu / mimo projekt */
+  changed: string[];
+  changedTotal: number;
+  changedOutside: number;
+  untracked: string[];
+  untrackedTotal: number;
+  operation: GitOperation | null;
+  /** projekt je podadresář repozitáře – reset se týká celého repozitáře */
+  prefix: string;
+}
+
+/* ---------------- Docker ---------------- */
+
+export interface DockerPort {
+  /** port na hostiteli (null = jen EXPOSE, nepublikovaný) */
+  hostPort: number | null;
+  hostIp: string | null;
+  containerPort: number;
+  protocol: string;
+}
+
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  /** running, paused, restarting… */
+  state: string;
+  /** text z `docker ps`, např. „Up 3 hours (healthy)“ */
+  status: string;
+  ports: DockerPort[];
+  createdAt: string;
+  compose: { project: string; service: string } | null;
+}
+
+export interface DockerOverview {
+  /** ok = démon běží; missing = není CLI; down = démon neběží; permission = chybí práva k socketu; error = jiná chyba */
+  state: 'ok' | 'missing' | 'down' | 'permission' | 'error';
+  message: string | null;
+  /** verze démona a platforma (např. „Docker Desktop 4.99.0“) */
+  serverVersion: string | null;
+  platform: string | null;
+  context: string | null;
+  containers: DockerContainer[];
+  checkedAt: string;
+}
+
+export interface DockerContainerDetail {
+  id: string;
+  name: string;
+  image: string;
+  imageId: string;
+  created: string;
+  state: {
+    status: string;
+    running: boolean;
+    paused: boolean;
+    restarting: boolean;
+    startedAt: string | null;
+    finishedAt: string | null;
+    exitCode: number | null;
+    health: string | null;
+    restartCount: number;
+  };
+  /** příkaz (entrypoint + args) – prošlý redakcí tajemství */
+  command: string;
+  workingDir: string | null;
+  user: string | null;
+  restartPolicy: string | null;
+  /** kontejner se po zastavení smaže (`--rm`) */
+  autoRemove: boolean;
+  ports: DockerPort[];
+  networks: { name: string; ip: string | null }[];
+  mounts: { type: string; source: string; destination: string; readOnly: boolean }[];
+  /** jen názvy proměnných prostředí – hodnoty mohou obsahovat tajemství */
+  envNames: string[];
+  compose: { project: string; service: string; workingDir: string | null; configFiles: string[] } | null;
+  /** kontejner vytvořený jako Dev Container (VS Code) */
+  devcontainer: string | null;
+  labels: number;
 }
 
 /* ---------------- AI agenti ---------------- */

@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import type { ContentSearchResponse } from '@wsls/shared';
+import type { ContentReplaceResponse, ContentSearchFile, ContentSearchResponse } from '@wsls/shared';
 import { api, errorMessage } from '../../services/api';
 
 /** Režim levého panelu Hledání: názvy souborů (Ctrl+P) nebo obsah (Ctrl+Shift+F). */
@@ -15,7 +15,7 @@ export interface ContentQueryState {
 }
 
 export const contentQuery = signal<ContentQueryState>({ q: '', regex: false, case: false, word: false, include: '', exclude: '' });
-export const contentResult = signal<{ projectId: string; key: string; res: ContentSearchResponse } | null>(null);
+export const contentResult = signal<{ projectId: string; key: string; query: ContentQueryState; res: ContentSearchResponse } | null>(null);
 export const contentLoading = signal(false);
 export const contentError = signal<string | null>(null);
 
@@ -47,7 +47,7 @@ export async function runContentSearch(projectId: string, force = false): Promis
   try {
     const res = await api<ContentSearchResponse>('GET', `/api/projects/${projectId}/search/content?${params}`, undefined, { signal: c.signal });
     if (ctrl !== c) return;
-    contentResult.value = { projectId, key, res };
+    contentResult.value = { projectId, key, query: q, res };
     contentError.value = null;
   } catch (err) {
     if (c.signal.aborted || ctrl !== c) return;
@@ -65,4 +65,37 @@ export function cancelContentSearch(): void {
   ctrl?.abort();
   ctrl = null;
   contentLoading.value = false;
+}
+
+/* ---------------- nahrazování ---------------- */
+
+export const replaceOpen = signal(false);
+export const replaceText = signal('');
+export const replaceBusy = signal(false);
+
+/** Počet shod v souboru podle rg; `capped` = rg skončil na limitu (50 řádků / 1000 shod celkem), skutečný počet může být vyšší. */
+export function fileMatchInfo(res: ContentSearchResponse, f: ContentSearchFile): { expected: number; capped: boolean } {
+  const expected = f.matches.reduce((a, m) => a + Math.max(1, m.count), 0);
+  const last = res.files[res.files.length - 1] === f;
+  return { expected, capped: f.matches.length >= 50 || (last && (res.truncated || res.timedOut)) };
+}
+
+/** Nahrazení v souborech z posledního výsledku (dotaz z výsledku, ne z rozepsaného pole). */
+export async function replaceInFiles(projectId: string, files: ContentSearchFile[]): Promise<ContentReplaceResponse | null> {
+  const cur = contentResult.value;
+  if (!cur || cur.projectId !== projectId || !files.length) return null;
+  replaceBusy.value = true;
+  try {
+    return await api<ContentReplaceResponse>('POST', `/api/projects/${projectId}/search/replace`, {
+      q: cur.query.q,
+      regex: cur.query.regex,
+      case: cur.query.case,
+      word: cur.query.word,
+      replacement: replaceText.value,
+      files: files.map((f) => ({ path: f.path, ...fileMatchInfo(cur.res, f) })),
+      confirm: true,
+    });
+  } finally {
+    replaceBusy.value = false;
+  }
 }

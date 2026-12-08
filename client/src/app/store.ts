@@ -56,7 +56,7 @@ const LayoutSchema = z.object({
   /** výška spodního panelu jako podíl pracovní plochy */
   panelRatio: z.number().min(0.12).max(0.85),
   sessionsW: z.number().min(140).max(500),
-  activeView: z.enum(['explorer', 'search', 'git', 'run', 'agents']),
+  activeView: z.enum(['explorer', 'search', 'git', 'run', 'agents', 'docker']),
   bottomTab: z.enum(['terminal', 'git', 'problems', 'output']),
   sessionsFilter: z.enum(['project', 'all']),
 });

@@ -1,5 +1,5 @@
 import { computed, signal } from '@preact/signals';
-import type { TscInfo, TscRun } from '@wsls/shared';
+import type { TscInfo, TscRun, TscMode } from '@wsls/shared';
 import { activeProjectId, notify, onFsEvents, onServerEvent } from '../../app/store';
 import { api, errorMessage } from '../../services/api';
 
@@ -26,9 +26,9 @@ export async function loadTsc(projectId: string): Promise<void> {
   }
 }
 
-export async function startTsc(projectId: string, configs?: string[]): Promise<void> {
+export async function startTsc(projectId: string, configs?: string[], mode?: TscMode): Promise<void> {
   try {
-    const r = await api<{ run: TscRun }>('POST', `/api/projects/${projectId}/problems/tsc`, configs ? { configs } : {});
+    const r = await api<{ run: TscRun }>('POST', `/api/projects/${projectId}/problems/tsc`, configs ? { configs, mode } : {});
     setRun(projectId, r.run);
   } catch (err) {
     notify('error', errorMessage(err));

@@ -12,6 +12,7 @@ const SOURCES: { id: OutputEntry['source']; label: string }[] = [
   { id: 'git', label: 'Git' },
   { id: 'agent', label: 'Agenti' },
   { id: 'tsc', label: 'TypeScript' },
+  { id: 'replace', label: 'Nahrazení' },
 ];
 const SOURCE_LABEL: Record<string, string> = Object.fromEntries(SOURCES.map((s) => [s.id, s.label]));
 

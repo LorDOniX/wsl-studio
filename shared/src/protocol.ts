@@ -28,7 +28,14 @@ const rows = z.number().int().min(TERMINAL_LIMITS.minRows).max(TERMINAL_LIMITS.m
 export const TerminalClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('input'), data: z.string().max(TERMINAL_LIMITS.maxInputChars) }),
   z.object({ type: z.literal('resize'), cols, rows }),
-  z.object({ type: z.literal('ack'), bytes: z.number().int().min(0).max(1024 * 1024 * 1024) }),
+  z.object({
+    type: z.literal('ack'),
+    bytes: z
+      .number()
+      .int()
+      .min(0)
+      .max(1024 * 1024 * 1024),
+  }),
   z.object({ type: z.literal('takeover') }),
   z.object({ type: z.literal('detach') }),
 ]);
@@ -37,9 +44,7 @@ export type TerminalClientMessage = z.infer<typeof TerminalClientMessage>;
 /* ---------- WS /ws/terminal/:id – server → klient (textové rámce; výstup PTY jde binárně) ---------- */
 export type TerminalRole = 'writer' | 'observer';
 export type TerminalServerMessage =
-  | { type: 'status'; state: 'attached'; role: TerminalRole }
-  | { type: 'exit'; code: number | null }
-  | { type: 'error'; code: string; message: string };
+  { type: 'status'; state: 'attached'; role: TerminalRole } | { type: 'exit'; code: number | null } | { type: 'error'; code: string; message: string };
 
 /* ---------- WS /ws/events ---------- */
 export const EventsClientMessage = z.discriminatedUnion('type', [
@@ -52,10 +57,7 @@ export type EventsClientMessage = z.infer<typeof EventsClientMessage>;
 export const BootstrapRequest = z.object({ token: z.string().min(16).max(256) });
 
 export const WsTicketRequest = z.object({
-  target: z.union([
-    z.literal('events'),
-    z.string().regex(/^terminal:[a-z0-9]{6,32}$/),
-  ]),
+  target: z.union([z.literal('events'), z.string().regex(/^terminal:[a-z0-9]{6,32}$/)]),
 });
 
 export const AddProjectRequest = z.object({
@@ -120,7 +122,11 @@ export const DeleteEntryRequest = z.object({
 
 const SCRIPT_RE = /^[^\0\n\r]{1,200}$/;
 /** Argumenty skriptu – bez řídicích znaků; předávají se přímo (bez shellu) za `--`. */
-const RunArg = z.string().min(1).max(500).regex(/^[^\0\n\r]+$/);
+const RunArg = z
+  .string()
+  .min(1)
+  .max(500)
+  .regex(/^[^\0\n\r]+$/);
 const Port = z.number().int().min(1024).max(65535);
 const PreviewPath = z
   .string()
@@ -237,6 +243,40 @@ export const GitBranchName = z
   .refine((s) => !s.startsWith('-'), 'Název větve nesmí začínat pomlčkou.')
   .refine((s) => !/[\u0000- \u007f~^:?*[\\]/.test(s), 'Název větve obsahuje nepovolený znak.');
 
+/** Zahodit změny: sledované soubory se vrátí podle indexu, nesledované jdou do koše IDE. */
+export const GitDiscardRequest = z.object({
+  paths: z.array(z.string().min(1).max(4096)).min(1).max(10_000),
+  confirm: z.literal(true),
+});
+
+export const GitStashPushRequest = z.object({
+  message: z
+    .string()
+    .max(500)
+    .refine((s) => !/[\u0000-\u001f\u007f]/.test(s), 'Zpráva nesmí obsahovat řídicí znaky.')
+    .optional(),
+  includeUntracked: z.boolean().default(false),
+});
+
+export const GitStashRef = z.object({
+  index: z.number().int().min(0).max(9999),
+  hash: z.string().regex(/^[0-9a-f]{40,64}$/),
+});
+
+export const GitStashApplyRequest = GitStashRef.extend({ pop: z.boolean().default(false) });
+export const GitStashDropRequest = GitStashRef.extend({ confirm: z.literal(true) });
+
+export const GitResetUpstreamRequest = z.object({
+  confirm: z.literal(true),
+  /** stav z náhledu – pokud se mezitím změnil, reset se odmítne */
+  head: z.string().regex(/^[0-9a-f]{40,64}$/),
+  upstreamHash: z.string().regex(/^[0-9a-f]{40,64}$/),
+  /** necommitnuté změny sledovaných souborů nejdřív uložit do stash */
+  backup: z.boolean().default(true),
+  /** nesledované soubory projektu přesunout do koše IDE */
+  removeUntracked: z.boolean().default(false),
+});
+
 export const GitSwitchRequest = z.object({
   branch: GitBranchName,
   create: z.boolean().default(false),
@@ -286,6 +326,25 @@ export const ContentSearchQuery = z.object({
 });
 export type ContentSearchQuery = z.infer<typeof ContentSearchQuery>;
 
+/** Nahrazení v souborech z výsledku hledání (POST, JSON). */
+export const ContentReplaceRequest = z.object({
+  q: z.string().min(1).max(500).refine(noControl, 'Hledaný text nesmí obsahovat konce řádků ani řídicí znaky.'),
+  regex: z.boolean().default(false),
+  case: z.boolean().default(false),
+  word: z.boolean().default(false),
+  replacement: z
+    .string()
+    .max(2000)
+    .refine((s) => !/[\u0000-\u0008\u000a-\u001f\u007f]/.test(s), 'Náhrada nesmí obsahovat konce řádků ani řídicí znaky.'),
+  /** soubory z výsledku hledání; `expected` = počet shod podle rg, `capped` = rg skončil na limitu shod v souboru */
+  files: z
+    .array(z.object({ path: z.string().min(1).max(4096), expected: z.number().int().min(1).max(100_000), capped: z.boolean().default(false) }))
+    .min(1)
+    .max(1000),
+  confirm: z.literal(true),
+});
+export type ContentReplaceRequest = z.infer<typeof ContentReplaceRequest>;
+
 /** Relativní cesta k tsconfigu v projektu (bez `..`, jen .json). */
 export const TscConfigPath = z
   .string()
@@ -294,4 +353,9 @@ export const TscConfigPath = z
 
 export const TscStartRequest = z.object({
   configs: z.array(TscConfigPath).min(1).max(20).optional(),
+  mode: z.enum(['project', 'build']).optional(),
 });
+
+/** ID nebo název kontejneru (jako je přijímá docker; nesmí začínat pomlčkou). */
+export const DockerContainerRef = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/, 'Neplatné ID kontejneru.');
+export const DockerStopRequest = z.object({ confirm: z.literal(true) });

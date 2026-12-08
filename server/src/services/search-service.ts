@@ -214,6 +214,7 @@ export function buildPreview(line: string, lineBuf: Buffer, byteRanges: [number,
     cutStart,
     cutEnd: end < full.length,
     ranges: mapped,
+    count: byteRanges.length,
   };
 }
 

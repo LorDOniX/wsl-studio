@@ -56,6 +56,10 @@ export const ERROR_CODES = [
   'INVALID_QUERY',
   'TYPESCRIPT_NOT_FOUND',
   'TSC_RUNNING',
+  'NOTHING_TO_STASH',
+  'STATE_CHANGED',
+  'DOCKER_UNAVAILABLE',
+  'CONTAINER_NOT_FOUND',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

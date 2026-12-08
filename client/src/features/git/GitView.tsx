@@ -1,5 +1,20 @@
 import { useState } from 'preact/hooks';
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CloudDownload, GitBranch, Minus, Plus, RefreshCw } from 'lucide-preact';
+import {
+  Archive,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CloudDownload,
+  Ellipsis,
+  GitBranch,
+  Minus,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Undo2,
+} from 'lucide-preact';
 import type { GitChange, GitDiffMode, GitStatus } from '@wsls/shared';
 import { GitBranchName } from '@wsls/shared';
 import { activeProject, createTerminal, health } from '../../app/store';
@@ -10,12 +25,15 @@ import { FileIcon } from '../explorer/file-icons';
 import {
   commit,
   commitDraft,
+  discardChanges,
   fetchRemote,
   gitBusy,
   gitStates,
   loadBranches,
   markResolved,
   openGitDiff,
+  openResetDialog,
+  openStashDialog,
   projectDiff,
   pull,
   push,
@@ -68,6 +86,26 @@ export function GitView({ wide = false }: { wide?: boolean }) {
             </button>
             <button class="icon-btn" title="Push" disabled={!!busy} onClick={() => void push(pid)}>
               <ArrowUp size={15} />
+            </button>
+            <button
+              class="icon-btn"
+              title="Další akce (stash, srovnat s remote)"
+              aria-label="Další akce Gitu"
+              onClick={(e) => {
+                const s = st.data?.isRepo ? st.data : null;
+                openContextMenu(e, [
+                  { label: 'Stash (uložit / obnovit změny)…', icon: <Archive size={13} />, action: () => openStashDialog(pid) },
+                  'separator',
+                  {
+                    label: s?.upstream ? `Srovnat s ${s.upstream} (reset --hard)…` : 'Srovnat s remote – větev nemá upstream',
+                    icon: <RotateCcw size={13} />,
+                    disabled: !s?.upstream || !!busy,
+                    action: () => openResetDialog(pid),
+                  },
+                ]);
+              }}
+            >
+              <Ellipsis size={15} />
             </button>
           </>
         )}
@@ -172,11 +210,47 @@ function RepoView({ pid, s, busy, wide, error }: { pid: string; s: GitStatus; bu
         <div class="git-banner small">Nesledovaných souborů je hodně, adresáře se ukazují jako celek. Zvaž doplnění .gitignore.</div>
       )}
       {s.conflicted.length > 0 && (
-        <Section title="Konflikty" items={s.conflicted} mode="conflict" pid={pid} busy={busy} actionLabel="Označit vše jako vyřešené" onAll={() => void markResolved(pid, s.conflicted)} />
+        <Section
+          title="Konflikty"
+          items={s.conflicted}
+          mode="conflict"
+          pid={pid}
+          busy={busy}
+          actionLabel="Označit vše jako vyřešené"
+          onAll={() => void markResolved(pid, s.conflicted)}
+        />
       )}
-      <Section title="Připravené změny" items={s.staged} mode="staged" pid={pid} busy={busy} actionLabel="Vrátit vše z připravených" onAll={() => void unstage(pid, s.staged)} />
-      <Section title="Změny" items={s.unstaged} mode="unstaged" pid={pid} busy={busy} actionLabel="Připravit vše" onAll={() => void stage(pid, s.unstaged)} />
-      <Section title="Nesledované" items={s.untracked} mode="untracked" pid={pid} busy={busy} actionLabel="Připravit vše" onAll={() => void stage(pid, s.untracked)} />
+      <Section
+        title="Připravené změny"
+        items={s.staged}
+        mode="staged"
+        pid={pid}
+        busy={busy}
+        actionLabel="Vrátit vše z připravených"
+        onAll={() => void unstage(pid, s.staged)}
+      />
+      <Section
+        title="Změny"
+        items={s.unstaged}
+        mode="unstaged"
+        pid={pid}
+        busy={busy}
+        actionLabel="Připravit vše"
+        onAll={() => void stage(pid, s.unstaged)}
+        discardLabel="Zahodit všechny změny"
+        onDiscardAll={() => void discardChanges(pid, s.unstaged, 'unstaged')}
+      />
+      <Section
+        title="Nesledované"
+        items={s.untracked}
+        mode="untracked"
+        pid={pid}
+        busy={busy}
+        actionLabel="Připravit vše"
+        onAll={() => void stage(pid, s.untracked)}
+        discardLabel="Přesunout vše do koše"
+        onDiscardAll={() => void discardChanges(pid, s.untracked, 'untracked')}
+      />
       {s.staged.length + s.unstaged.length + s.untracked.length + s.conflicted.length === 0 && (
         <div class="muted small git-note">Žádné změny{s.initial ? ' – repozitář zatím nemá commit.' : '.'}</div>
       )}
@@ -208,9 +282,7 @@ function BranchRow({ pid, s, busy }: { pid: string; s: GitStatus; busy: string |
       action: () => void switchBranch(pid, l.name, false),
     }));
     const localNames = new Set(b.local.map((l) => l.name));
-    const remoteOnly = b.remote
-      .map((r) => ({ full: r, short: r.slice(r.indexOf('/') + 1) }))
-      .filter((r) => !localNames.has(r.short));
+    const remoteOnly = b.remote.map((r) => ({ full: r, short: r.slice(r.indexOf('/') + 1) })).filter((r) => !localNames.has(r.short));
     if (remoteOnly.length) {
       items.push('separator');
       for (const r of remoteOnly.slice(0, 30)) {
@@ -269,6 +341,8 @@ function Section(props: {
   busy: string | null;
   actionLabel: string;
   onAll: () => void;
+  discardLabel?: string;
+  onDiscardAll?: () => void;
 }) {
   const { title, items, mode, pid, busy } = props;
   const [open, setOpen] = useState(true);
@@ -280,6 +354,20 @@ function Section(props: {
         <span>{title}</span>
         <span class="git-count">{items.length}</span>
         <div class="topbar-spacer" />
+        {items.length > 0 && props.onDiscardAll && (
+          <button
+            class="icon-btn"
+            title={props.discardLabel}
+            aria-label={`${props.discardLabel} (${title})`}
+            disabled={!!busy}
+            onClick={(e) => {
+              e.stopPropagation();
+              props.onDiscardAll!();
+            }}
+          >
+            <Undo2 size={14} />
+          </button>
+        )}
         {items.length > 0 && (
           <button
             class="icon-btn"
@@ -338,6 +426,16 @@ function ChangeRow({ c, mode, pid, busy }: { c: GitChange; mode: GitDiffMode; pi
             : mode === 'conflict'
               ? { label: 'Označit jako vyřešené (git add)', disabled: !!busy, action: () => void markResolved(pid, [c]) }
               : { label: 'Připravit (stage)', disabled: !!busy, action: () => void stage(pid, [c]) },
+          ...(mode === 'unstaged' || mode === 'untracked'
+            ? [
+                {
+                  label: mode === 'untracked' ? 'Přesunout do koše…' : 'Zahodit změny…',
+                  disabled: !!busy,
+                  danger: true,
+                  action: () => void discardChanges(pid, [c], mode),
+                },
+              ]
+            : []),
           'separator',
           { label: 'Kopírovat relativní cestu', action: () => void navigator.clipboard?.writeText(c.path).catch(() => undefined) },
         ])

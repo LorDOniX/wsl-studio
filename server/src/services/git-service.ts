@@ -3,12 +3,25 @@ import { existsSync } from 'node:fs';
 import { lstat, open, readlink } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import { watch, type FSWatcher } from 'chokidar';
-import type { GitBranches, GitChange, GitDiff, GitDiffMode, GitFileStatus, GitOperation, GitOpResult, GitStatus, GitStatusResponse } from '@wsls/shared';
+import type {
+  GitBranches,
+  GitChange,
+  GitDiff,
+  GitDiffMode,
+  GitFileStatus,
+  GitOperation,
+  GitOpResult,
+  GitResetPreview,
+  GitStash,
+  GitStatus,
+  GitStatusResponse,
+} from '@wsls/shared';
 import { ApiError } from '../errors.js';
 import { log } from '../log.js';
 import type { ProjectService } from './project-service.js';
 import type { OutputLog } from './output-log.js';
 import { PathGuard } from './path-guard.js';
+import type { Trash } from './trash.js';
 import { fsTypeOf } from './watcher-service.js';
 import { gitError, gitMessage, gitOutput, parseStatusV2, runGit, type GitRunOptions } from './git.js';
 
@@ -53,6 +66,7 @@ export class GitService extends EventEmitter {
   constructor(
     private readonly projects: ProjectService,
     private readonly output: OutputLog,
+    private readonly trash: Trash,
   ) {
     super();
   }
@@ -372,6 +386,212 @@ export class GitService extends EventEmitter {
     });
   }
 
+  /* ---------------- destruktivní operace (vždy s potvrzením v UI i API) ---------------- */
+
+  /** Nesledované položky projektu → koš IDE. */
+  private async trashUntracked(projectId: string, repo: RepoInfo, paths: string[]): Promise<{ dir: string; moved: number }> {
+    const guard = new PathGuard(repo.root);
+    const items: { abs: string; rel: string }[] = [];
+    for (const p of paths) {
+      const { rel, abs } = await guard.resolveExistingForWrite(p, { allowSymlink: true });
+      items.push({ abs, rel });
+    }
+    return this.trash.move(projectId, items);
+  }
+
+  /**
+   * Zahodit změny: sledované soubory se vrátí do stavu v indexu (`git restore --worktree`; připravené změny zůstanou),
+   * nesledované se přesunou do koše IDE. Konflikty se odmítnou.
+   */
+  async discard(projectId: string, paths: string[]): Promise<GitOpResult> {
+    const repo = await this.requireRepo(projectId);
+    const wanted = [...new Set(paths.map((p) => new PathGuard(repo.root).normalize(p)))];
+    for (const p of wanted) this.repoPath(repo, p);
+    return this.mutate(projectId, repo, 'zahodit změny', async () => {
+      const st = await this.status(projectId);
+      if (!('branch' in st)) throw new ApiError(404, 'NOT_A_GIT_REPO', 'Projekt není Git repozitář.');
+      const strip = (p: string) => p.replace(/\/+$/, '');
+      const untracked = new Set(st.untracked.map((c) => strip(c.path)));
+      const unstaged = new Set(st.unstaged.map((c) => c.path));
+      const conflicted = new Set(st.conflicted.map((c) => c.path));
+      const restore: string[] = [];
+      const toTrash: string[] = [];
+      for (const p of wanted) {
+        if (conflicted.has(p)) throw new ApiError(409, 'CONFLICT', `${p} je v konfliktu – vyřeš ho, nebo ukonči merge v terminálu.`);
+        if (untracked.has(p)) toTrash.push(p);
+        else if (unstaged.has(p)) restore.push(p);
+      }
+      if (!restore.length && !toTrash.length) throw new ApiError(409, 'CONFLICT', 'Vybrané soubory nemají žádné nepřipravené změny.');
+      let out = '';
+      if (restore.length) {
+        const r = await this.git(repo, ['restore', '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+          stdin: restore.map((p) => repo.prefix + p).join('\0'),
+        });
+        if (r.code !== 0) throw gitError('git restore', r);
+        out = gitOutput(r);
+      }
+      let trashDir: string | undefined;
+      if (toTrash.length) {
+        const t = await this.trashUntracked(projectId, repo, toTrash);
+        if (t.moved) trashDir = t.dir;
+      }
+      const parts = [];
+      if (restore.length) parts.push(`zahozeny změny ${restore.length} ${restore.length === 1 ? 'souboru' : 'souborů'}`);
+      if (trashDir) parts.push(`${toTrash.length} nesledovaných přesunuto do koše ${trashDir}`);
+      this.output.add(
+        projectId,
+        'warn',
+        'git',
+        `${parts.join('; ')}: ${[...restore, ...toTrash].slice(0, 10).join(', ')}${restore.length + toTrash.length > 10 ? ' …' : ''}`,
+      );
+      return { output: out, trashDir };
+    });
+  }
+
+  async stashes(projectId: string): Promise<GitStash[]> {
+    const repo = await this.requireRepo(projectId);
+    const r = await this.git(repo, ['stash', 'list', '--format=%H%x00%gd%x00%gs%x00%cI'], { readOnly: true });
+    if (r.code !== 0) throw gitError('git stash list', r);
+    const list: GitStash[] = [];
+    for (const line of r.stdout.toString('utf8').split('\n')) {
+      if (!line) continue;
+      const [hash = '', ref = '', message = '', date = ''] = line.split('\0');
+      const m = /^stash@\{(\d+)\}$/.exec(ref);
+      if (m) list.push({ index: Number(m[1]), hash, message, date });
+    }
+    return list;
+  }
+
+  /** Ověří, že stash@{index} je pořád ten, který uživatel viděl (indexy se posouvají). */
+  private async stashRef(repo: RepoInfo, index: number, hash: string): Promise<string> {
+    const ref = `stash@{${index}}`;
+    const r = await this.git(repo, ['rev-parse', '--verify', '--quiet', ref], { readOnly: true });
+    if (r.code !== 0 || r.stdout.toString('utf8').trim() !== hash) {
+      throw new ApiError(409, 'STATE_CHANGED', 'Seznam stashů se mezitím změnil – obnov ho a zkus to znovu.');
+    }
+    return ref;
+  }
+
+  async stashPush(projectId: string, message: string | undefined, includeUntracked: boolean): Promise<GitOpResult> {
+    const repo = await this.requireRepo(projectId);
+    return this.mutate(projectId, repo, 'git stash', async () => {
+      const args = ['stash', 'push'];
+      if (includeUntracked) args.push('--include-untracked');
+      if (message?.trim()) args.push('--message', message.trim());
+      // projekt jako podadresář repozitáře: jen jeho soubory (cesta explicitně doslovně, viz magicPathspecs)
+      if (repo.prefix) args.push('--', `:(literal)${repo.prefix.replace(/\/+$/, '')}`);
+      const r = await this.git(repo, args, { magicPathspecs: true });
+      if (r.code !== 0) throw gitError('git stash', r);
+      const out = gitOutput(r);
+      if (/No local changes to save/i.test(out)) throw new ApiError(409, 'NOTHING_TO_STASH', 'Není co uložit – žádné necommitnuté změny.');
+      this.output.add(projectId, 'info', 'git', `Změny uloženy do stash${message?.trim() ? `: ${message.trim()}` : ''}.`);
+      return { output: out };
+    });
+  }
+
+  async stashApply(projectId: string, index: number, hash: string, pop: boolean): Promise<GitOpResult> {
+    const repo = await this.requireRepo(projectId);
+    const op = pop ? 'git stash pop' : 'git stash apply';
+    return this.mutate(projectId, repo, op, async () => {
+      const ref = await this.stashRef(repo, index, hash);
+      const r = await this.git(repo, ['stash', pop ? 'pop' : 'apply', ref], { magicPathspecs: true });
+      if (r.code !== 0) {
+        // při konfliktu git změny částečně aplikuje a stash ponechá
+        throw gitError(op, r);
+      }
+      this.output.add(projectId, 'info', 'git', `${pop ? 'Stash obnoven a odebrán' : 'Stash aplikován'} (${ref}).`);
+      return { output: gitOutput(r) };
+    });
+  }
+
+  async stashDrop(projectId: string, index: number, hash: string): Promise<GitOpResult> {
+    const repo = await this.requireRepo(projectId);
+    return this.mutate(projectId, repo, 'git stash drop', async () => {
+      const ref = await this.stashRef(repo, index, hash);
+      const r = await this.git(repo, ['stash', 'drop', ref]);
+      if (r.code !== 0) throw gitError('git stash drop', r);
+      this.output.add(projectId, 'warn', 'git', `Stash ${ref} smazán (commit ${hash.slice(0, 7)} jde dočasně najít přes git fsck --unreachable).`);
+      return { output: gitOutput(r) };
+    });
+  }
+
+  /** Náhled „Srovnat s remote“: co reset --hard na upstream zahodí. */
+  async resetPreview(projectId: string): Promise<GitResetPreview> {
+    const repo = await this.requireRepo(projectId);
+    const st = await this.status(projectId);
+    if (!('branch' in st)) throw new ApiError(404, 'NOT_A_GIT_REPO', 'Projekt není Git repozitář.');
+    if (!st.branch) throw new ApiError(409, 'GIT_FAILED', 'Odpojená HEAD (detached) – není větev se vzdálenou větví.');
+    if (!st.upstream) throw new ApiError(409, 'GIT_NO_UPSTREAM', `Větev ${st.branch} nemá upstream – není s čím srovnat.`);
+    const hashes = await this.git(repo, ['rev-parse', 'HEAD', '@{upstream}'], { readOnly: true });
+    if (hashes.code !== 0) throw gitError('git rev-parse', hashes);
+    const [head = '', upstreamHash = ''] = hashes.stdout.toString('utf8').trim().split('\n');
+    const lg = await this.git(repo, ['log', '--format=%H%x00%s', '@{upstream}..HEAD'], { readOnly: true, maxBytes: 1024 * 1024 });
+    const lostAll = lg.code === 0 ? lg.stdout.toString('utf8').split('\n').filter(Boolean) : [];
+    const changed = [...new Set([...st.staged, ...st.unstaged, ...st.conflicted].map((c) => c.path))];
+    return {
+      branch: st.branch,
+      upstream: st.upstream,
+      head,
+      upstreamHash,
+      lost: lostAll.slice(0, 50).map((l) => {
+        const [hash = '', subject = ''] = l.split('\0');
+        return { hash: hash.slice(0, 7), subject };
+      }),
+      lostTotal: lostAll.length,
+      behind: st.behind ?? 0,
+      changed: changed.slice(0, 200),
+      changedTotal: changed.length,
+      changedOutside: st.outside.staged + st.outside.other,
+      untracked: st.untracked.map((c) => c.path).slice(0, 200),
+      untrackedTotal: st.untracked.length,
+      operation: st.operation,
+      prefix: repo.prefix,
+    };
+  }
+
+  /**
+   * Srovnat s remote = `git reset --hard @{upstream}` (jako „clean“). Odmítne se, pokud se HEAD nebo upstream od náhledu změnily.
+   * Volitelně nejdřív uloží změny sledovaných souborů do stash a nesledované soubory projektu přesune do koše IDE.
+   */
+  async resetToUpstream(projectId: string, o: { head: string; upstreamHash: string; backup: boolean; removeUntracked: boolean }): Promise<GitOpResult> {
+    const repo = await this.requireRepo(projectId);
+    return this.mutate(projectId, repo, 'git reset --hard', async () => {
+      const pv = await this.resetPreview(projectId);
+      if (pv.head !== o.head || pv.upstreamHash !== o.upstreamHash) {
+        throw new ApiError(409, 'STATE_CHANGED', 'Repozitář se od náhledu změnil (nový commit nebo fetch) – zkontroluj náhled znovu.');
+      }
+      const notes: string[] = [];
+      if (o.backup && (pv.changed.length || pv.changedOutside)) {
+        const r = await this.git(repo, ['stash', 'push', '--message', `WSL Studio: záloha před reset --hard na ${pv.upstream} (${new Date().toISOString()})`], {
+          magicPathspecs: true,
+        });
+        if (r.code !== 0) throw gitError('git stash (záloha)', r);
+        if (!/No local changes to save/i.test(gitOutput(r))) notes.push('necommitnuté změny uloženy do stash');
+      }
+      const r = await this.git(repo, ['reset', '--hard', pv.upstreamHash]);
+      if (r.code !== 0) throw gitError('git reset --hard', r);
+      let trashDir: string | undefined;
+      if (o.removeUntracked && pv.untracked.length) {
+        const st = await this.status(projectId);
+        const list = 'branch' in st ? st.untracked.map((c) => c.path) : [];
+        if (list.length) {
+          const t = await this.trashUntracked(projectId, repo, list);
+          if (t.moved) {
+            trashDir = t.dir;
+            notes.push(`${t.moved} nesledovaných přesunuto do koše ${t.dir}`);
+          }
+        }
+      }
+      this.output.add(
+        projectId,
+        'warn',
+        'git',
+        `Větev ${pv.branch} srovnána s ${pv.upstream} (${pv.upstreamHash.slice(0, 7)}). Předchozí HEAD ${pv.head.slice(0, 7)} – vrátíš ho: git reset --hard ${pv.head.slice(0, 12)}${notes.length ? `; ${notes.join('; ')}` : ''}.`,
+      );
+      return { output: gitOutput(r), trashDir };
+    });
+  }
+
   private async currentBranch(repo: RepoInfo): Promise<string | null> {
     const r = await this.git(repo, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { readOnly: true });
     return r.code === 0 ? r.stdout.toString('utf8').trim() || null : null;
@@ -511,8 +731,10 @@ function decode(buf: Buffer): { text: string | null; binary: boolean; tooLarge: 
 }
 
 function lastLine(text: string): string {
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
   const l = lines.at(-1) ?? '';
   return l.length > 200 ? `${l.slice(0, 200)}…` : l;
 }
-

@@ -604,3 +604,62 @@ select.input { height: 30px; }
 .output-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .output-src { color: var(--text-dim); flex-shrink: 0; min-width: 64px; }
 .search-row .link-btn svg { flex-shrink: 0; }
+
+/* ---------- Git: stash, srovnat s remote, zahodit změny ---------- */
+.git-dialog { max-height: 62vh; overflow: auto; }
+.git-dialog-sub { margin: 12px 0 4px; font-weight: 600; font-size: 12px; }
+.git-path-list { margin: 4px 0 6px; padding-left: 18px; font-size: 12px; max-height: 180px; overflow: auto; }
+.git-path-list li { margin: 1px 0; overflow-wrap: anywhere; }
+.git-check { display: flex; align-items: center; gap: 6px; margin: 6px 0; cursor: pointer; }
+.git-stash-form .field-row { display: flex; gap: 8px; }
+.git-stash-list { display: flex; flex-direction: column; gap: 2px; }
+.git-stash-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 4px; background: var(--panel-2); }
+.git-stash-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.git-stash-msg { font-size: 12px; }
+.git-stash-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+
+/* ---------- nahrazování v projektu ---------- */
+.replace-wrap { margin-top: 4px; }
+.replace-old { text-decoration: line-through; background: #e0606033; color: inherit; }
+.replace-new { text-decoration: none; background: #4cae6a33; color: inherit; }
+.replace-new.unknown { background: var(--panel-2); color: var(--warn); }
+.content-file-actions { display: none; gap: 2px; margin-left: auto; }
+.content-file-head:hover .content-file-actions, .content-file-head:focus-within .content-file-actions { display: inline-flex; }
+.icon-btn.active { color: var(--accent, #8f7cf0); background: var(--panel-2); }
+.typings-status .link-btn { margin-left: 8px; }
+
+/* ---------- Docker ---------- */
+.docker-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.docker-scroll { flex: 1; overflow: auto; padding-bottom: 12px; }
+.docker-note { padding: 6px 12px; }
+.docker-note p { margin: 4px 0; }
+.docker-daemon { display: flex; align-items: center; gap: 6px; padding: 2px 12px 6px; color: var(--text-dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.docker-note .docker-daemon { padding: 0 0 4px; color: inherit; }
+.docker-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--text-dim); }
+.docker-dot.ok { background: var(--green); }
+.docker-dot.warn { background: var(--warn); }
+.docker-dot.bad { background: var(--error); }
+.docker-dot.off { background: #5c6370; }
+.docker-group-head { display: flex; align-items: center; gap: 4px; padding: 4px 8px; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--text-dim); }
+.docker-group-head:hover { color: var(--text); }
+.docker-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 22px; cursor: pointer; }
+.docker-row:hover, .docker-row:focus-visible { background: var(--panel-2); outline: none; }
+.docker-row-main { flex: 1; min-width: 0; }
+.docker-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.docker-sub { display: flex; gap: 6px; overflow: hidden; white-space: nowrap; }
+.docker-image { overflow: hidden; text-overflow: ellipsis; }
+.docker-ports { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.docker-port { font-family: var(--mono, monospace); font-size: 11px; padding: 0 4px; border-radius: 3px; background: var(--accent-dim); color: var(--text); text-decoration: none; }
+a.docker-port:hover { text-decoration: underline; }
+.docker-detail-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.docker-detail-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.docker-actions { display: flex; gap: 6px; padding: 8px 12px; flex-wrap: wrap; }
+.docker-kv { margin: 0 12px 6px; font-size: 12px; table-layout: fixed; width: calc(100% - 24px); }
+.docker-kv td:first-child { width: 72px; padding-right: 8px; }
+.docker-kv td { overflow-wrap: anywhere; }
+.docker-cmd { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.docker-detail-list { list-style: none; margin: 0; padding: 0 12px 4px; }
+.docker-detail-list li { padding: 2px 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.docker-detail-list li:has(.docker-ports) { flex-direction: row; gap: 6px; align-items: center; }
+.docker-path { overflow-wrap: anywhere; font-size: 11px; }
+.docker-env { margin-top: 4px; overflow-wrap: anywhere; font-size: 11px; }

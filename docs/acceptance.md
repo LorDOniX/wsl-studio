@@ -2,7 +2,7 @@
 
 Legenda: **✅ auto** = ověřeno automatickým testem · **🖐 ručně** = nutné ověřit uživatelem ve WSL/Windows · **⏳** = etapa ještě není implementovaná · **◐** = částečně
 
-Stav k 2026-12-08 (etapy 0–3 = MVP, etapy 0–6 = v1: Git, AI agenti, stabilizace).
+Stav k 2026-12-08 (etapy 0–3 = MVP, etapy 0–6 = v1: Git, AI agenti, stabilizace; plus doplňky po v1).
 
 ## MVP
 
@@ -36,6 +36,17 @@ Stav k 2026-12-08 (etapy 0–3 = MVP, etapy 0–6 = v1: Git, AI agenti, stabiliz
 | Velké množství výstupu nebo souborových změn nezpůsobí neomezený růst paměti; chyby mají recovery scénář | ✅ auto – `npm run test:stress` (měřeno 2026-12-08 na produkčním buildu): 500 MB výstupu `yes` v terminálu → RSS backendu +24 MB (108 → 132 MB), terminál dál reaguje; pomalý klient bez ACK dostane 2 MB a server čtení pozastaví (RSS beze změny), nové okno relaci normálně převezme; 10 000 souborů najednou → 8× `fs-resync`, 0 jednotlivých událostí, RSS +94 MB (chokidar sleduje nové soubory), Git status s 10 000 nesledovanými soubory 0,1 s (seznam zkrácen na 5 000), hledání v obsahu 0,1 s (limit 1 000 shod); 4 vlny vytvoření a smazání 10 000 souborů → paměť se po 2. vlně ustálí (364 → 368 → 368 MB). Recovery: `fs-resync` → klient znovu načte strom a otevřené soubory, reconnect terminálu a událostí |
 | README: instalace, spuštění, konfigurace, potíže, bezpečnost, ukončení relací | ✅ (etapy 0–6) |
 
+## Doplňky po v1
+
+| Funkce | Stav |
+|---|---|
+| Zahodit změny (sledované `git restore`, nesledované do koše IDE) | ✅ auto – `integration/git-destructive.test.ts`, `e2e/git-destructive.spec.ts` (potvrzení s výčtem, zrušení nic nezmění, soubor obnoven, nesledovaný v `state/trash/…`) |
+| Stash (uložit i s nesledovanými, apply/pop, smazat s potvrzením, ověření hashe) | ✅ auto – integrace (včetně projektu v podadresáři `sub [*]`) + e2e |
+| Srovnat s remote (`reset --hard @{upstream}`): náhled, záloha do stash, nesledované do koše, odmítnutí při změně stavu | ✅ auto – integrace + e2e (ztracený commit v náhledu, záložní stash, předchozí HEAD v hlášce, po srovnání tlačítko neaktivní) |
+| Nahrazování v souboru (Ctrl+H) a v projektu (náhled, vynechání, potvrzení, přeskočení změněných a neuložených souborů) | ✅ auto – `unit/replace.test.ts`, `integration/replace.test.ts`, `e2e/replace.spec.ts`. Regexy, které se v JS chovají jinak než v rg, se přeskočí (ověřeno na `(?P<…>)` → 400 a na změněném souboru) |
+| Kontrola typů jako `tsc -b` (composite / solution), nic se nezapíše | ✅ auto – `integration/stage6.test.ts` (composite s chybou v referencujícím i upstream projektu, Vite solution), `e2e/replace.spec.ts` (UI). Ve skutečném monorepu porovnat s `npx tsc -b` 🖐 ručně (bod 29) |
+| Typy z node_modules a volby z tsconfigu v Monacu | ✅ auto – `integration/typings.test.ts`, `e2e/typings.spec.ts` (chyba typu z knihovny, `paths` alias, hover). Velký skutečný projekt (výkon, úplnost) 🖐 ručně (bod 30) |
+
 ## Ruční kontrolní seznam (WSL + Windows)
 
 1. `npm run build && npm start` a otevřít vypsaný odkaz v **Chrome ve Windows**.
@@ -66,3 +77,7 @@ Stav k 2026-12-08 (etapy 0–3 = MVP, etapy 0–6 = v1: Git, AI agenti, stabiliz
 26. **Hledání v obsahu** (Ctrl+Shift+F) ve skutečném větším projektu: výsledky do ~1 s, klik vybere shodu v editoru, regex a globy fungují. V Chrome ve Windows ověřit, že Ctrl+Shift+F nezachytí prohlížeč.
 27. **Problémy → Kontrola TypeScriptu** ve skutečném projektu (např. Vite šablona se `tsconfig.app.json` + `tsconfig.node.json`): počet chyb odpovídá `npx tsc -b` / `npx tsc --noEmit -p …` v terminálu.
 28. **Výstup → Backend:** po akcích (nový terminál, úloha, git) přibývají záznamy; žádný záznam neobsahuje token (např. po `git push` na remote s tokenem v URL).
+29. **Problémy → Kontrola TypeScriptu** v monorepu s `composite` referencemi: výchozí volba `tsconfig.json (tsc -b)`, výsledek odpovídá `npx tsc -b` v terminálu; `git status` po kontrole neukáže žádné nové soubory (`.tsbuildinfo`, `dist`).
+30. **IntelliSense** ve skutečném projektu (např. React + Vite): po otevření `.tsx` souboru Problémy ukážou „IntelliSense: typy z N balíčků“; hover nad komponentou/funkcí z knihovny ukáže její typ, doplňování nabízí členy knihovny, `@/…` aliasy z tsconfigu fungují pro otevřené soubory. Velikost a čas načtení (Výstup → Backend, zdroj `typings`) jsou rozumné.
+31. **Nahrazování** v projektu: Ctrl+Shift+H, náhrada v několika souborech, `git diff` v terminálu ukáže jen očekávané změny; soubor s neuloženou změnou v editoru se přeskočí.
+32. **Srovnat s remote** na skutečné větvi s lokálním commitem navíc: náhled ho ukáže, po srovnání `git reflog` obsahuje předchozí HEAD a záložní stash je v *Stash*.

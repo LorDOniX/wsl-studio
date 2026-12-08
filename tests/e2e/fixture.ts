@@ -43,18 +43,19 @@ export async function startServer(opts: { config?: Record<string, unknown> } = {
   );
   const port = await freePort();
   const tmuxSocket = `wsls-e2e-${process.pid}`;
-  const env = {
+  // prostředí se skládá při každém spuštění – restart() převezme změny process.env (např. GIT_CONFIG_GLOBAL z testu)
+  const env = () => ({
     ...process.env,
     WSL_STUDIO_PORT: String(port),
     WSL_STUDIO_CONFIG_DIR: join(dir, 'config'),
     WSL_STUDIO_STATE_DIR: join(dir, 'state'),
     WSL_STUDIO_TMUX_SOCKET: tmuxSocket,
-  };
+  });
 
   let out = '';
   const launch = () =>
     new Promise<{ proc: ChildProcess; url: string }>((res, rej) => {
-      const proc = spawn(process.execPath, ['server/dist/index.js'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const proc = spawn(process.execPath, ['server/dist/index.js'], { cwd: root, env: env(), stdio: ['ignore', 'pipe', 'pipe'] });
       const onData = (d: Buffer) => {
         out += d.toString();
         const m = /(http:\/\/localhost:\d+\/#token=[A-Za-z0-9_-]+)/.exec(out.slice(-4000));
@@ -77,7 +78,7 @@ export async function startServer(opts: { config?: Record<string, unknown> } = {
     proc,
     output: () => out,
     async newLoginUrl() {
-      const r = execFileSync(process.execPath, ['scripts/token.mjs'], { cwd: root, env, encoding: 'utf8' });
+      const r = execFileSync(process.execPath, ['scripts/token.mjs'], { cwd: root, env: env(), encoding: 'utf8' });
       return /(http:\/\/localhost:\d+\/#token=[A-Za-z0-9_-]+)/.exec(r)![1]!;
     },
     async restart() {

@@ -3,10 +3,20 @@ import { access, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ContentSearchQuery, CreateEntryRequest, DeleteEntryRequest, RenameEntryRequest, WriteFileRequest, type ProjectMeta } from '@wsls/shared';
+import {
+  ContentReplaceRequest,
+  ContentSearchQuery,
+  CreateEntryRequest,
+  DeleteEntryRequest,
+  RenameEntryRequest,
+  WriteFileRequest,
+  type ProjectMeta,
+} from '@wsls/shared';
 import type { AppContext } from '../app.js';
 import { FileService } from '../services/file-service.js';
 import { searchContent } from '../services/search-service.js';
+import { replaceContent } from '../services/replace-service.js';
+import { collectTypings } from '../services/typings-service.js';
 import { log } from '../log.js';
 
 const IdParams = z.object({ id: z.string().regex(/^[a-z0-9]{6,32}$/) });
@@ -50,18 +60,14 @@ export function registerFileRoutes(app: FastifyInstance, ctx: AppContext): void 
     return (await files(id)).readFile(path);
   });
 
-  app.put(
-    '/api/projects/:id/file',
-    { bodyLimit: 64 * 1024 * 1024 },
-    async (req) => {
-      const { id } = IdParams.parse(req.params);
-      const body = WriteFileRequest.parse(req.body);
-      const svc = await files(id);
-      const res = await svc.writeFile(body.path, body.content, body.expectedRevision, body.bom ?? false);
-      ctx.search.invalidate(svc.root);
-      return res;
-    },
-  );
+  app.put('/api/projects/:id/file', { bodyLimit: 64 * 1024 * 1024 }, async (req) => {
+    const { id } = IdParams.parse(req.params);
+    const body = WriteFileRequest.parse(req.body);
+    const svc = await files(id);
+    const res = await svc.writeFile(body.path, body.content, body.expectedRevision, body.bom ?? false);
+    ctx.search.invalidate(svc.root);
+    return res;
+  });
 
   app.get('/api/projects/:id/entries/info', async (req) => {
     const { id } = IdParams.parse(req.params);
@@ -142,6 +148,31 @@ export function registerFileRoutes(app: FastifyInstance, ctx: AppContext): void 
     } finally {
       reply.raw.off('close', onClose);
     }
+  });
+
+  /** Nahrazení v souborech z výsledku hledání (potvrzené v UI). Výsledek po souborech + záznam do Výstupu. */
+  app.post('/api/projects/:id/search/replace', async (req) => {
+    const { id } = IdParams.parse(req.params);
+    const body = ContentReplaceRequest.parse(req.body);
+    const res = await replaceContent(await files(id), body);
+    const skipped = res.results.filter((r) => r.status !== 'replaced');
+    const what = `„${body.q}“ → „${body.replacement}“${body.regex ? ' (regex)' : ''}`;
+    ctx.output.add(
+      id,
+      skipped.length ? 'warn' : 'info',
+      'replace',
+      `Nahrazeno ${what}: ${res.replacedMatches} shod v ${res.replacedFiles} souborech` +
+        (skipped.length ? `; přeskočeno ${skipped.length}:\n${skipped.map((r) => `  ${r.path}: ${r.reason ?? r.status}`).join('\n')}` : '.'),
+    );
+    log.info('files', `Nahrazení v projektu ${id}: ${res.replacedMatches} shod, ${res.replacedFiles} souborů, přeskočeno ${skipped.length}`);
+    return res;
+  });
+
+  /** Deklarace z node_modules a volby z tsconfigu pro IntelliSense Monaca (jen čtení, s limity). */
+  app.get('/api/projects/:id/typings', async (req) => {
+    const { id } = IdParams.parse(req.params);
+    const root = await ctx.projects.resolveRoot(id);
+    return collectTypings(root, ctx.config.projectRoots);
   });
 
   /** Metadata projektu pro stavovou lištu – jen skutečně zjištěné hodnoty. */

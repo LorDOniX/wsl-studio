@@ -76,10 +76,21 @@ export function promptDialog(o: {
   });
 }
 
+/** Otevřené modály (poslední = nahoře); Escape zavírá jen ten nejvyšší (např. potvrzení nad dialogem stash). */
+const modalStack: object[] = [];
+
 export function Modal({ title, children, onClose, wide }: { title: string; children: ComponentChildren; onClose: () => void; wide?: boolean }) {
+  const token = useRef({}).current;
+  useEffect(() => {
+    modalStack.push(token);
+    return () => {
+      const i = modalStack.lastIndexOf(token);
+      if (i >= 0) modalStack.splice(i, 1);
+    };
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && modalStack[modalStack.length - 1] === token) {
         e.stopPropagation();
         onClose();
       }
@@ -142,13 +153,7 @@ function DialogBody({ req }: { req: DialogRequest }) {
         {req.message && <div class="modal-body">{req.message}</div>}
         {req.kind === 'prompt' && (
           <div class="modal-body">
-            <input
-              ref={inputRef}
-              class="input"
-              value={value}
-              maxLength={255}
-              onInput={(e) => setValue((e.target as HTMLInputElement).value)}
-            />
+            <input ref={inputRef} class="input" value={value} maxLength={255} onInput={(e) => setValue((e.target as HTMLInputElement).value)} />
             {error && <div class="field-error">{error}</div>}
           </div>
         )}

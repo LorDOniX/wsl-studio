@@ -1,11 +1,11 @@
 import { computed, effect, signal } from '@preact/signals';
 import { z } from 'zod';
-import type { GitBranches, GitChange, GitDiff, GitDiffMode, GitOpResult, GitStatus, GitStatusResponse } from '@wsls/shared';
+import type { GitBranches, GitChange, GitDiff, GitDiffMode, GitOpResult, GitResetPreview, GitStash, GitStatus, GitStatusResponse } from '@wsls/shared';
 import { api, ApiRequestError, errorMessage } from '../../services/api';
 import { loadPref, savePref } from '../../services/storage';
 import { activeProjectId, createTerminal, notify, notifyError, onFsEvents, onServerEvent, setLayout } from '../../app/store';
 import { choiceDialog, confirmDialog } from '../../components/Dialog';
-import { dirtyCount, fileActivated } from '../editor/editor-store';
+import { dirtyCount, fileActivated, openFiles } from '../editor/editor-store';
 
 /* ---------------- stav ---------------- */
 
@@ -245,8 +245,8 @@ async function handleGitError(pid: string, label: string, err: unknown, command?
         <>
           <p>{err.message}</p>
           <p class="muted small">
-            V terminálu se otevře relace s předvyplněným příkazem <code>{command ?? lastNetworkCommand ?? 'git fetch'}</code> – potvrdíš ho Enterem
-            a přihlásíš se tam (SSH klíč, token, credential helper).
+            V terminálu se otevře relace s předvyplněným příkazem <code>{command ?? lastNetworkCommand ?? 'git fetch'}</code> – potvrdíš ho Enterem a přihlásíš
+            se tam (SSH klíč, token, credential helper).
           </p>
         </>
       ),
@@ -382,12 +382,143 @@ export async function switchBranch(pid: string, branch: string, create: boolean)
     });
     if (!ok) return;
   }
-  const res = await op(pid, create ? 'Nová větev' : 'Přepnutí větve', () =>
-    api<GitOpResult>('POST', `/api/projects/${pid}/git/switch`, { branch, create }),
-  );
+  const res = await op(pid, create ? 'Nová větev' : 'Přepnutí větve', () => api<GitOpResult>('POST', `/api/projects/${pid}/git/switch`, { branch, create }));
   if (res) notify('info', create ? `Vytvořena větev ${branch}.` : `Přepnuto na ${branch}.`, 3000);
 }
 
 export function openGitView(): void {
   setLayout({ sidebarVisible: true, activeView: 'git' });
+}
+
+/* ---------------- destruktivní operace: zahodit změny, stash, srovnat s remote ---------------- */
+
+/** Neuložené soubory editoru v projektu, kterých se týkají dané cesty (u adresářů `dir/` vše pod nimi). */
+export function dirtyPathsUnder(pid: string, paths: string[] | null): string[] {
+  const out: string[] = [];
+  for (const f of Object.values(openFiles.value)) {
+    if (f.projectId !== pid || !f.dirty) continue;
+    if (!paths || paths.some((p) => (p.endsWith('/') ? f.path.startsWith(p) : f.path === p))) out.push(f.path);
+  }
+  return out;
+}
+
+function PathList({ paths, total, max = 12 }: { paths: string[]; total?: number; max?: number }) {
+  const all = total ?? paths.length;
+  return (
+    <ul class="git-path-list">
+      {paths.slice(0, max).map((p) => (
+        <li key={p}>
+          <code>{p}</code>
+        </li>
+      ))}
+      {all > Math.min(max, paths.length) && <li class="muted">… a dalších {all - Math.min(max, paths.length)}</li>}
+    </ul>
+  );
+}
+
+/**
+ * Zahodit změny: u sledovaných souborů `git restore --worktree` (připravené části zůstanou),
+ * nesledované se přesunou do koše IDE.
+ */
+export async function discardChanges(pid: string, changes: GitChange[], mode: 'unstaged' | 'untracked'): Promise<void> {
+  if (!changes.length) return;
+  const paths = changes.map((c) => c.path);
+  const dirty = dirtyPathsUnder(pid, paths);
+  const one = paths.length === 1;
+  const ok = await confirmDialog({
+    title:
+      mode === 'untracked'
+        ? one
+          ? 'Přesunout nesledovaný soubor do koše?'
+          : `Přesunout ${paths.length} nesledovaných položek do koše?`
+        : one
+          ? 'Zahodit změny v souboru?'
+          : `Zahodit změny v ${paths.length} souborech?`,
+    message: (
+      <>
+        <PathList paths={paths} />
+        {mode === 'untracked' ? (
+          <p>
+            Položky se přesunou do koše IDE (adresář <code>trash</code> ve stavovém adresáři WSL Studia, výchozí <code>~/.local/state/wsl-studio/trash</code>;
+            uchovává se 14 dní) – odtud je můžeš vrátit ručně.
+          </p>
+        ) : (
+          <p>
+            Nepřipravené změny se <b>nevratně</b> zahodí (<code>git restore --worktree</code>) a soubory se vrátí do stavu z indexu. Připravené (staged) změny
+            zůstanou.
+          </p>
+        )}
+        {dirty.length > 0 && (
+          <p class="warn-text">
+            V editoru {dirty.length === 1 ? `máš neuložený soubor ${dirty[0]}` : `máš ${dirty.length} neuložených souborů`} – po zahození uvidíš konflikt s
+            diskem.
+          </p>
+        )}
+      </>
+    ),
+    confirmLabel: mode === 'untracked' ? 'Přesunout do koše' : 'Zahodit změny',
+    danger: true,
+  });
+  if (!ok) return;
+  const res = await op(pid, 'Zahodit změny', () => api<GitOpResult>('POST', `/api/projects/${pid}/git/discard`, { paths, confirm: true }));
+  if (res) notify('info', res.trashDir ? `Hotovo. Nesledované položky jsou v koši: ${res.trashDir}` : 'Změny zahozeny.', res.trashDir ? 10000 : 3000);
+}
+
+/** Otevřený dialog Gitu (stash / srovnání s remote) – jeden pro celou aplikaci. */
+export const gitDialog = signal<{ kind: 'stash' | 'reset'; pid: string } | null>(null);
+export const openStashDialog = (pid: string) => (gitDialog.value = { kind: 'stash', pid });
+export const openResetDialog = (pid: string) => (gitDialog.value = { kind: 'reset', pid });
+export const closeGitDialog = () => (gitDialog.value = null);
+
+export async function loadStashes(pid: string): Promise<GitStash[]> {
+  const r = await api<{ stashes: GitStash[] }>('GET', `/api/projects/${pid}/git/stashes`);
+  return r.stashes;
+}
+
+export async function stashPush(pid: string, message: string, includeUntracked: boolean): Promise<boolean> {
+  const res = await op(pid, 'Stash', () =>
+    api<GitOpResult>('POST', `/api/projects/${pid}/git/stash`, { message: message.trim() || undefined, includeUntracked }),
+  );
+  if (res) notify('info', 'Změny uloženy do stash.', 3000);
+  return !!res;
+}
+
+export async function stashApply(pid: string, s: GitStash, pop: boolean): Promise<boolean> {
+  const res = await op(pid, pop ? 'Stash pop' : 'Stash apply', () =>
+    api<GitOpResult>('POST', `/api/projects/${pid}/git/stash/apply`, { index: s.index, hash: s.hash, pop }),
+  );
+  if (res) notify('info', pop ? `stash@{${s.index}} obnoven a odstraněn.` : `stash@{${s.index}} obnoven.`, 3000);
+  return !!res;
+}
+
+export async function stashDrop(pid: string, s: GitStash): Promise<boolean> {
+  const res = await op(pid, 'Stash drop', () =>
+    api<GitOpResult>('POST', `/api/projects/${pid}/git/stash/drop`, { index: s.index, hash: s.hash, confirm: true }),
+  );
+  if (res) notify('info', `stash@{${s.index}} smazán.`, 3000);
+  return !!res;
+}
+
+export async function loadResetPreview(pid: string): Promise<GitResetPreview> {
+  return api<GitResetPreview>('GET', `/api/projects/${pid}/git/reset-preview`);
+}
+
+export async function resetToUpstream(pid: string, p: GitResetPreview, backup: boolean, removeUntracked: boolean): Promise<boolean> {
+  const res = await op(pid, 'Srovnat s remote', () =>
+    api<GitOpResult>('POST', `/api/projects/${pid}/git/reset-upstream`, { confirm: true, head: p.head, upstreamHash: p.upstreamHash, backup, removeUntracked }),
+  );
+  if (!res) return false;
+  notify(
+    'info',
+    `Větev ${p.branch} srovnána s ${p.upstream}. Předchozí HEAD ${p.head.slice(0, 12)} (vrátíš: git reset --hard ${p.head.slice(0, 12)}).` +
+      (res.trashDir ? ` Nesledované položky jsou v koši: ${res.trashDir}` : ''),
+    12000,
+  );
+  return true;
+}
+
+/** Fetch bez hlášky (z náhledu resetu); vrací, zda proběhl. */
+export async function fetchQuiet(pid: string): Promise<boolean> {
+  lastNetworkCommand = AUTH_COMMANDS.fetch!;
+  return !!(await op(pid, 'Fetch', () => api<GitOpResult>('POST', `/api/projects/${pid}/git/fetch`, {})));
 }

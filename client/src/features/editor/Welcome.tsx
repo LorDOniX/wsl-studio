@@ -56,6 +56,7 @@ export function Welcome() {
                 <tr><td>Ctrl+S</td><td>uložit soubor</td></tr>
                 <tr><td>Ctrl+P</td><td>hledat soubor podle názvu</td></tr>
                 <tr><td>Ctrl+Shift+F</td><td>hledat v obsahu souborů</td></tr>
+                <tr><td>Ctrl+H / Ctrl+Shift+H</td><td>nahradit v souboru / v projektu</td></tr>
                 <tr><td>Ctrl+Shift+`</td><td>nový terminál</td></tr>
                 <tr><td>Ctrl+B / Ctrl+J</td><td>postranní / spodní panel</td></tr>
                 <tr><td>Ctrl+Alt+P</td><td>náhled</td></tr>

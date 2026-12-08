@@ -15,7 +15,7 @@ export function registerProblemRoutes(app: FastifyInstance, ctx: AppContext): vo
   app.post('/api/projects/:id/problems/tsc', async (req, reply) => {
     const { id } = ProjectParams.parse(req.params);
     const body = TscStartRequest.parse(req.body ?? {});
-    return reply.status(202).send({ run: await ctx.tsc.start(id, body.configs) });
+    return reply.status(202).send({ run: await ctx.tsc.start(id, body.configs, body.mode) });
   });
 
   app.post('/api/projects/:id/problems/tsc/cancel', async (req) => {

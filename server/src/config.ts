@@ -56,6 +56,17 @@ export const ConfigFileSchema = z.object({
     .max(20)
     .refine((l) => new Set(l.map((p) => p.id)).size === l.length, 'Duplicitní id profilu agenta.')
     .default(DEFAULT_AGENT_PROFILES),
+  /** Panel Docker: příkaz docker CLI (hledá se v PATH backendu). */
+  docker: z
+    .object({
+      command: z
+        .string()
+        .min(1)
+        .max(500)
+        .refine((c) => !/[\u0000-\u001f]/.test(c) && !c.startsWith('-'), 'Neplatný příkaz.')
+        .default('docker'),
+    })
+    .default({ command: 'docker' }),
   limits: z
     .object({
       maxSessionsPerProject: z.number().int().min(1).max(100).default(20),
@@ -101,6 +112,7 @@ function defaultConfig(): ConfigFile {
     files: { maxTextBytes: 5 * 1024 * 1024, hide: DEFAULT_HIDE, exclude: DEFAULT_EXCLUDE },
     agentProfiles: DEFAULT_AGENT_PROFILES,
     limits: { maxSessionsPerProject: 20, maxSessionsTotal: 60, maxClientsPerSession: 4 },
+    docker: { command: 'docker' },
   };
 }
 

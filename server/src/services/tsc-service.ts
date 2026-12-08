@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { readdir, readFile, realpath } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
-import type { TscDiagnostic, TscInfo, TscRun } from '@wsls/shared';
+import type { TscDiagnostic, TscInfo, TscMode, TscRun } from '@wsls/shared';
 import { ApiError } from '../errors.js';
 import { log } from '../log.js';
 import type { OutputLog } from './output-log.js';
@@ -85,16 +86,52 @@ function projectPath(file: string, root: string): string | null {
 }
 
 /** TypeScript dostupný z projektu (stejné hledání jako `require` z kořene projektu, tedy i vytažený do nadřazeného node_modules). */
-export async function resolveTypescript(root: string): Promise<{ version: string; bin: string } | null> {
+export async function resolveTypescript(root: string): Promise<{ version: string; bin: string; dir: string } | null> {
   try {
     const pkgPath = createRequire(join(root, '__wsls__.js')).resolve('typescript/package.json');
     const pkg = JSON.parse(await readFile(pkgPath, 'utf8')) as { version?: unknown };
     if (typeof pkg.version !== 'string') return null;
-    return { version: pkg.version.slice(0, 40), bin: join(dirname(pkgPath), 'bin', 'tsc') };
+    return { version: pkg.version.slice(0, 40), bin: join(dirname(pkgPath), 'bin', 'tsc'), dir: dirname(pkgPath) };
   } catch {
     return null;
   }
 }
+
+/**
+ * Build režim (jako `tsc -b`) přes API TypeScriptu z projektu: `createSolutionBuilder` sestaví reference v pořadí
+ * závislostí, ale všechny výstupy (.js, .d.ts, .tsbuildinfo) zapisuje jen do paměti – na disk projektu se nic nezapíše.
+ * `tsc -b --noEmit` to neumí (TS6310 u referencí a zapisuje .tsbuildinfo); `tsc --noEmit -p` zase u neposestavených
+ * referencí hlásí jen TS6305. Výstup je ve formátu `--pretty false` (parseTscOutput). Kód 0 = bez diagnostik,
+ * 1 = diagnostiky, 3 = build selhal bez diagnostik.
+ */
+export const BUILD_SCRIPT = `
+const ts = require(process.env.WSLS_TS_DIR);
+const root = process.cwd();
+const mem = new Map();
+const dirs = new Set();
+const real = ts.sys;
+const keep = /\\.(d\\.[cm]?ts|tsbuildinfo|json)$/;
+const sys = Object.assign({}, real, {
+  writeFile(p, text) {
+    mem.set(p, { text: keep.test(p) ? text : '', mtime: new Date() });
+    for (let d = p.slice(0, p.lastIndexOf('/')); d && !dirs.has(d); d = d.slice(0, d.lastIndexOf('/'))) dirs.add(d);
+  },
+  readFile(p, enc) { const m = mem.get(p); return m ? m.text : real.readFile(p, enc); },
+  fileExists(p) { return mem.has(p) || real.fileExists(p); },
+  directoryExists(p) { return dirs.has(p) || real.directoryExists(p); },
+  getModifiedTime(p) { const m = mem.get(p); return m ? m.mtime : real.getModifiedTime(p); },
+  setModifiedTime(p, t) { const m = mem.get(p); if (m) m.mtime = t; },
+  deleteFile(p) { mem.delete(p); },
+  createDirectory() {},
+});
+const fmt = { getCurrentDirectory: () => root, getCanonicalFileName: (f) => f, getNewLine: () => '\\n' };
+let count = 0;
+const report = (d) => { count++; process.stdout.write(ts.formatDiagnostic(d, fmt)); };
+const host = ts.createSolutionBuilderHost(sys, undefined, report, () => {}, () => {});
+const status = ts.createSolutionBuilder(host, [process.env.WSLS_TS_CONFIG], {}).build();
+if (!count && status !== 0) process.stderr.write('tsc -b skončil stavem ' + status + '\\n');
+process.exitCode = count ? 1 : status === 0 ? 0 : 3;
+`;
 
 interface Active {
   children: Set<ChildProcess>;
@@ -119,7 +156,16 @@ export class TscService extends EventEmitter {
   async info(projectId: string): Promise<TscInfo> {
     const root = await this.projects.resolveRoot(projectId);
     const [ts, configs] = await Promise.all([resolveTypescript(root), this.listConfigs(root)]);
-    return { typescript: ts?.version ?? null, configs, defaultConfigs: await this.defaultConfigs(root, configs), run: this.runs.get(projectId) ?? null };
+    const buildConfigs = await this.buildConfigs(root, configs);
+    const def = this.defaults(configs, buildConfigs);
+    return {
+      typescript: ts?.version ?? null,
+      configs,
+      buildConfigs,
+      defaultMode: def.mode,
+      defaultConfigs: def.configs,
+      run: this.runs.get(projectId) ?? null,
+    };
   }
 
   private async listConfigs(root: string): Promise<string[]> {
@@ -134,35 +180,25 @@ export class TscService extends EventEmitter {
     }
   }
 
-  /** tsconfig.json; je-li „solution“ (prázdné files + references), jeho reference – jinak by tsc nic nezkontroloval. */
-  private async defaultConfigs(root: string, configs: string[]): Promise<string[]> {
-    if (!configs.includes('tsconfig.json')) return configs.slice(0, 1);
-    try {
-      const cfg = JSON.parse(stripJsonc(await readFile(join(root, 'tsconfig.json'), 'utf8'))) as {
-        files?: unknown;
-        include?: unknown;
-        references?: { path?: unknown }[];
-      };
-      const solution = Array.isArray(cfg.files) && cfg.files.length === 0 && !cfg.include && Array.isArray(cfg.references) && cfg.references.length > 0;
-      if (!solution) return ['tsconfig.json'];
-      const refs: string[] = [];
-      for (const r of cfg.references!) {
-        if (typeof r?.path !== 'string') continue;
-        let p = posix.normalize(r.path.replace(/\\/g, '/'));
-        if (!p.endsWith('.json')) p = posix.join(p, 'tsconfig.json');
-        if (p.startsWith('../') || p.startsWith('/')) continue;
-        if (
-          await this.safeConfig(root, p).then(
-            () => true,
-            () => false,
-          )
-        )
-          refs.push(p);
+  /** Konfigurace s neprázdnými `references` – u nich má smysl build režim. */
+  private async buildConfigs(root: string, configs: string[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const c of configs) {
+      try {
+        const cfg = JSON.parse(stripJsonc(await readFile(join(root, c), 'utf8'))) as { references?: unknown };
+        if (Array.isArray(cfg.references) && cfg.references.length > 0) out.push(c);
+      } catch {
+        /* nečitelný tsconfig – nahlásí ho až tsc */
       }
-      return refs.length ? refs : ['tsconfig.json'];
-    } catch {
-      return ['tsconfig.json'];
     }
+    return out;
+  }
+
+  /** tsconfig.json s referencemi (např. „solution“ files: [] + references) → build režim, jinak tsc --noEmit -p. */
+  private defaults(configs: string[], buildConfigs: string[]): { mode: TscMode; configs: string[] } {
+    const main = configs.includes('tsconfig.json') ? 'tsconfig.json' : configs[0];
+    if (!main) return { mode: 'project', configs: [] };
+    return { mode: buildConfigs.includes(main) ? 'build' : 'project', configs: [main] };
   }
 
   /** Konfigurace musí ležet v projektu (i po rozbalení symlinků). */
@@ -177,18 +213,25 @@ export class TscService extends EventEmitter {
     return rel;
   }
 
-  async start(projectId: string, configs?: string[]): Promise<TscRun> {
+  async start(projectId: string, configs?: string[], mode?: TscMode): Promise<TscRun> {
     if (this.active.has(projectId)) throw new ApiError(409, 'TSC_RUNNING', 'Kontrola TypeScriptu už běží.');
     const root = await this.projects.resolveRoot(projectId);
     const ts = await resolveTypescript(root);
     if (!ts) {
       throw new ApiError(409, 'TYPESCRIPT_NOT_FOUND', 'Projekt nemá nainstalovaný TypeScript (node_modules/typescript) – spusť npm install.');
     }
-    const list = configs?.length ? configs : await this.defaultConfigs(root, await this.listConfigs(root));
+    let list = configs ?? [];
+    if (!list.length || !mode) {
+      const all = await this.listConfigs(root);
+      const def = this.defaults(all, await this.buildConfigs(root, all));
+      if (!list.length) list = def.configs;
+      mode ??= configs?.length ? 'project' : def.mode;
+    }
     if (!list.length) throw new ApiError(404, 'NOT_FOUND', 'Projekt nemá tsconfig.json.');
     for (const c of list) await this.safeConfig(root, c);
 
     const run: TscRun = {
+      mode,
       configs: list,
       startedAt: new Date().toISOString(),
       finishedAt: null,
@@ -201,7 +244,7 @@ export class TscService extends EventEmitter {
     const act: Active = { children: new Set(), cancelled: false };
     this.active.set(projectId, act);
     this.publish(projectId, run);
-    void this.execute(projectId, root, ts.bin, run, act);
+    void this.execute(projectId, root, ts, run, act);
     return run;
   }
 
@@ -224,16 +267,19 @@ export class TscService extends EventEmitter {
     this.emit('run', projectId, run);
   }
 
-  private async execute(projectId: string, root: string, bin: string, run: TscRun, act: Active): Promise<void> {
+  private async execute(projectId: string, root: string, ts: { bin: string; dir: string }, run: TscRun, act: Active): Promise<void> {
     const started = Date.now();
     const seen = new Set<string>();
     const diagnostics: TscDiagnostic[] = [];
     let truncated = false;
     let failure: string | null = null;
+    // `tsc --noEmit -p` u composite/incremental projektu zapisuje .tsbuildinfo do projektu → přesměrovat do dočasného adresáře
+    let tmp: string | null = null;
     try {
-      for (const cfg of run.configs) {
+      if (run.mode === 'project') tmp = await mkdtemp(join(tmpdir(), 'wsls-tsc-'));
+      for (const [i, cfg] of run.configs.entries()) {
         if (act.cancelled) break;
-        const res = await this.runOne(root, bin, cfg, act, started);
+        const res = await this.runOne(root, ts, run.mode, cfg, act, started, tmp ? join(tmp, `${i}.tsbuildinfo`) : null);
         if (act.cancelled) break;
         const found = parseTscOutput(res.stdout, root);
         for (const d of found) {
@@ -259,6 +305,8 @@ export class TscService extends EventEmitter {
       }
     } catch (err) {
       failure = `tsc nelze spustit: ${(err as Error).message}`;
+    } finally {
+      if (tmp) await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
     }
     this.active.delete(projectId);
     const errors = diagnostics.filter((d) => d.severity === 'error').length;
@@ -273,27 +321,35 @@ export class TscService extends EventEmitter {
     this.publish(projectId, done);
     const secs = ((Date.now() - started) / 1000).toFixed(1).replace('.', ',');
     const cfgs = run.configs.join(', ');
+    const what = run.mode === 'build' ? 'tsc -b (výstupy jen v paměti)' : 'tsc --noEmit';
     if (done.state === 'cancelled') this.output.add(projectId, 'info', 'tsc', `Kontrola TypeScriptu zrušena (${cfgs}).`);
     else if (done.state === 'failed') this.output.add(projectId, 'error', 'tsc', `Kontrola TypeScriptu selhala (${cfgs}): ${failure}`);
-    else if (done.state === 'ok') this.output.add(projectId, 'info', 'tsc', `tsc --noEmit: bez chyb (${cfgs}, ${secs} s, TypeScript ${run.version}).`);
+    else if (done.state === 'ok') this.output.add(projectId, 'info', 'tsc', `${what}: bez chyb (${cfgs}, ${secs} s, TypeScript ${run.version}).`);
     else {
       const warns = diagnostics.length - errors;
-      this.output.add(projectId, errors ? 'warn' : 'info', 'tsc', `tsc --noEmit: ${errors} chyb${warns ? `, ${warns} varování` : ''} (${cfgs}, ${secs} s).`);
+      this.output.add(projectId, errors ? 'warn' : 'info', 'tsc', `${what}: ${errors} chyb${warns ? `, ${warns} varování` : ''} (${cfgs}, ${secs} s).`);
     }
     log.info('tsc', `Kontrola ${projectId}: ${done.state}, ${diagnostics.length} diagnostik`);
   }
 
   private runOne(
     root: string,
-    bin: string,
+    ts: { bin: string; dir: string },
+    mode: TscMode,
     cfg: string,
     act: Active,
     started: number,
+    buildInfo: string | null,
   ): Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string; truncated: boolean; timedOut: boolean }> {
     return new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [bin, '--noEmit', '--pretty', 'false', '-p', cfg], {
+      const args =
+        mode === 'build'
+          ? ['-e', BUILD_SCRIPT]
+          : [ts.bin, '--noEmit', '--pretty', 'false', '-p', cfg, ...(buildInfo ? ['--incremental', '--tsBuildInfoFile', buildInfo] : [])];
+      const env = mode === 'build' ? { ...sanitizedEnv(), WSLS_TS_DIR: ts.dir, WSLS_TS_CONFIG: cfg } : sanitizedEnv();
+      const child = spawn(process.execPath, args, {
         cwd: root,
-        env: sanitizedEnv(),
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: true,
       });

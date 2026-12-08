@@ -33,7 +33,10 @@ import { registerGitRoutes } from './routes/git.js';
 import { AgentManager } from './services/agent-manager.js';
 import { registerAgentRoutes } from './routes/agents.js';
 import { registerProblemRoutes } from './routes/problems.js';
+import { registerDockerRoutes } from './routes/docker.js';
+import { DockerService } from './services/docker-service.js';
 import { TscService } from './services/tsc-service.js';
+import { Trash } from './services/trash.js';
 
 export const SERVER_VERSION = '0.1.0';
 
@@ -60,6 +63,7 @@ export interface AppContext {
   git: GitService;
   agents: AgentManager;
   tsc: TscService;
+  docker: DockerService;
 }
 
 export interface App {
@@ -97,7 +101,9 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   const search = new SearchService(ignore);
   const watcher = new WatcherService(ignore);
   const output = new OutputLog();
-  const git = new GitService(projects, output);
+  const trash = new Trash(config.stateDir);
+  void trash.prune();
+  const git = new GitService(projects, output, trash);
   // Watcher běží jen pro projekty, které nějaké okno odebírá (ref-count).
   const events = new EventsHub({
     onSubscribe: (projectId, reply) => {
@@ -138,7 +144,8 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   });
   const agents = new AgentManager(terminals, projects, output, { shell: config.shell, profiles: config.file.agentProfiles });
   const tsc = new TscService(projects, output);
-  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher, runs, output, git, agents, tsc };
+  const docker = new DockerService(config.file.docker.command);
+  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher, runs, output, git, agents, tsc, docker };
 
   terminals.on('session', (session) => events.broadcast({ type: 'session', session }));
   terminals.on('removed', ({ sessionId, projectId }) => events.broadcast({ type: 'session-removed', sessionId, projectId }));
@@ -253,6 +260,7 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   registerGitRoutes(fastify, ctx);
   registerAgentRoutes(fastify, ctx);
   registerProblemRoutes(fastify, ctx);
+  registerDockerRoutes(fastify, ctx);
 
   const staticDir = config.staticDir;
   if (staticDir && existsSync(join(staticDir, 'index.html'))) {

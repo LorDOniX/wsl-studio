@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'preact/hooks';
-import { CircleX, Play, Square, TriangleAlert } from 'lucide-preact';
-import type { TscDiagnostic, TscRun } from '@wsls/shared';
+import { CircleX, Play, RefreshCw, Square, TriangleAlert } from 'lucide-preact';
+import type { TscDiagnostic, TscRun, TscMode } from '@wsls/shared';
 import { activeProjectId, projects } from '../../app/store';
 import { openFile, problems } from '../editor/editor-store';
 import { ago, nowTick } from '../agents/agents-store';
 import { activeTsc, cancelTsc, loadTsc, startTsc, tscError, tscStale } from './tsc-store';
+import { activeTypings, loadTypings } from '../editor/typings-store';
 
 const nf = new Intl.NumberFormat('cs');
 
@@ -41,8 +42,17 @@ function TscSection({ pid }: { pid: string }) {
   const running = run?.state === 'running';
   const now = nowTick.value;
   const usable = Boolean(info.typescript) && info.configs.length > 0;
-  const configs = choice === 'default' ? undefined : [choice];
-  const others = info.configs.filter((c) => !(info.defaultConfigs.length === 1 && info.defaultConfigs[0] === c));
+  // volba: 'default' | 'p:<tsconfig>' (tsc --noEmit -p) | 'b:<tsconfig>' (build režim)
+  const chosenMode: TscMode = choice === 'default' ? info.defaultMode : choice.startsWith('b:') ? 'build' : 'project';
+  const configs = choice === 'default' ? undefined : [choice.slice(2)];
+  const modeLabel = (m: TscMode) => (m === 'build' ? 'tsc -b' : 'tsc -p');
+  const options = info.configs.flatMap((c) => [
+    { value: `p:${c}`, label: `${c} (tsc -p)` },
+    ...(info.buildConfigs.includes(c) ? [{ value: `b:${c}`, label: `${c} (tsc -b, s referencemi)` }] : []),
+  ]);
+  const others = options.filter(
+    (o) => !(info.defaultConfigs.length === 1 && o.value === `${info.defaultMode === 'build' ? 'b' : 'p'}:${info.defaultConfigs[0]}`),
+  );
   const sorted = run ? [...run.diagnostics].sort(byLocation) : [];
 
   return (
@@ -56,13 +66,15 @@ function TscSection({ pid }: { pid: string }) {
           <button
             class="btn btn-small"
             disabled={!usable}
-            onClick={() => void startTsc(pid, configs)}
+            onClick={() => void startTsc(pid, configs, chosenMode)}
             title={
               !info.typescript
                 ? 'Projekt nemá TypeScript v node_modules (npm install)'
                 : !info.configs.length
                   ? 'Projekt nemá tsconfig.json'
-                  : 'Spustit tsc --noEmit'
+                  : chosenMode === 'build'
+                    ? 'Spustit kontrolu jako tsc -b (reference v pořadí závislostí, výstupy jen v paměti – na disk se nic nezapíše)'
+                    : 'Spustit tsc --noEmit -p'
             }
           >
             <Play size={12} /> Kontrola TypeScriptu
@@ -76,10 +88,12 @@ function TscSection({ pid }: { pid: string }) {
             onChange={(e) => setChoice((e.target as HTMLSelectElement).value)}
             aria-label="tsconfig"
           >
-            <option value="default">{info.defaultConfigs.join(' + ')}</option>
-            {others.map((c) => (
-              <option key={c} value={c}>
-                {c}
+            <option value="default">
+              {info.defaultConfigs.join(' + ')} ({modeLabel(info.defaultMode)})
+            </option>
+            {others.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
               </option>
             ))}
           </select>
@@ -92,9 +106,14 @@ function TscSection({ pid }: { pid: string }) {
               <b class={run.state === 'failed' ? 'error-text' : run.state === 'errors' ? 'warn-text' : ''}>{runSummary(run)}</b>
               {run.finishedAt && ` · ${ago(run.finishedAt, now)}`}
               {run.version && ` · TypeScript ${run.version}`}
+              {` · ${modeLabel(run.mode)}`}
             </>
           )}
-          {!run && usable && `tsc --noEmit s TypeScriptem ${info.typescript} z projektu – spouští se jen na pokyn.`}
+          {!run &&
+            usable &&
+            (chosenMode === 'build'
+              ? `Jako tsc -b s TypeScriptem ${info.typescript} z projektu (výstupy jen v paměti) – spouští se jen na pokyn.`
+              : `tsc --noEmit s TypeScriptem ${info.typescript} z projektu – spouští se jen na pokyn.`)}
         </span>
       </div>
       {run && !running && tscStale.value[pid] && <div class="warn-text small problems-note">Soubory se od kontroly změnily – výsledek může být zastaralý.</div>}
@@ -134,6 +153,43 @@ function TscItem({ pid, d }: { pid: string; d: TscDiagnostic }) {
   );
 }
 
+const size = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} kB` : `${(b / 1024 / 1024).toFixed(1).replace('.', ',')} MB`);
+
+/** Stav typů z node_modules pro IntelliSense (načítají se po otevření TS/JS souboru). */
+function TypingsStatus({ pid }: { pid: string }) {
+  const t = activeTypings.value;
+  const d = t?.data;
+  return (
+    <div class="muted small problems-note typings-status" data-typings-state={t?.state ?? 'none'}>
+      {!t && 'Typy z node_modules a volby z tsconfigu se načtou po otevření TS/JS souboru.'}
+      {t?.state === 'loading' && 'Načítám typy z node_modules…'}
+      {t?.state === 'error' && <span class="field-error">Typy z node_modules se nepodařilo načíst: {t.error}</span>}
+      {d && t?.state !== 'loading' && (
+        <span
+          title={
+            d.skipped.length
+              ? `Přeskočeno:\n${d.skipped
+                  .slice(0, 30)
+                  .map((x) => `${x.name}: ${x.reason}`)
+                  .join('\n')}`
+              : undefined
+          }
+        >
+          IntelliSense: typy z {d.packages.length} {d.packages.length === 1 ? 'balíčku' : 'balíčků'} ({size(d.totalBytes)})
+          {d.tsconfig ? `, volby z ${d.tsconfig}${d.optionsSource === 'raw' ? ' (bez extends – projekt nemá TypeScript)' : ''}` : ', bez tsconfigu'}
+          {d.truncated && <span class="warn-text"> – zkráceno limitem</span>}
+          {d.skipped.length > 0 && ` · přeskočeno ${d.skipped.length}`}
+        </span>
+      )}
+      {t && t.state !== 'loading' && (
+        <button class="link-btn small" title="Znovu načíst typy (např. po npm install)" onClick={() => void loadTypings(pid)}>
+          <RefreshCw size={11} /> Načíst znovu
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ProblemsPanel() {
   const pid = activeProjectId.value;
   const list = problems.value.filter((p) => p.projectId === pid);
@@ -143,13 +199,14 @@ export function ProblemsPanel() {
   return (
     <div class="problems">
       <div class="problems-scroll">
-        <div class="section-title">TypeScript (tsc --noEmit)</div>
+        <div class="section-title">TypeScript (tsc)</div>
         <TscSection pid={pid} />
         <div class="section-title">Otevřené soubory (editor)</div>
         <div class="muted small problems-note">
-          Diagnostika Monaca pro <b>otevřené soubory</b> (syntaxe a základní typová kontrola bez znalosti node_modules a tsconfig).
+          Diagnostika Monaca pro <b>otevřené soubory</b> (bez LSP – jen soubor a načtené typy, ne celý projekt).
           {others > 0 && ` Další ${others} problémů je v jiných projektech.`}
         </div>
+        <TypingsStatus pid={pid} />
         {list.length === 0 ? (
           <div class="muted small problems-note">V otevřených souborech nejsou žádné problémy.</div>
         ) : (

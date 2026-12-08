@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import WebSocket from 'ws';
 import { api, connectTerminal, createProject, startTestServer, ticket, type TestEnv } from '../helpers/server.js';
@@ -137,16 +137,16 @@ describe('Problémy: tsc --noEmit', () => {
     await writeFile(join(tsRoot, 'src', 'main é.ts'), 'const n: number = "text";\nexport const m = n;\n');
   });
 
-  it('info: verze z node_modules projektu, reference solution tsconfigu', async () => {
+  it('info: verze z node_modules projektu, solution tsconfig → build režim', async () => {
     const i = await tscInfo();
-    expect(i).toMatchObject({ typescript: '5.9.3', defaultConfigs: ['tsconfig.app.json', 'tsconfig.node.json'], run: null });
+    expect(i).toMatchObject({ typescript: '5.9.3', defaultMode: 'build', defaultConfigs: ['tsconfig.json'], buildConfigs: ['tsconfig.json'], run: null });
     expect(i.configs).toEqual(['tsconfig.json', 'tsconfig.app.json', 'tsconfig.node.json']);
   });
 
   it('nalezené chyby s cestou a řádkem; záznam ve Výstupu; souběžný běh odmítnut', async () => {
     const r = await api(env, 'POST', `/api/projects/${tsPid}/problems/tsc`, {});
     expect(r.status).toBe(202);
-    expect(r.body.run).toMatchObject({ state: 'running', configs: ['tsconfig.app.json', 'tsconfig.node.json'], version: '5.9.3' });
+    expect(r.body.run).toMatchObject({ state: 'running', mode: 'build', configs: ['tsconfig.json'], version: '5.9.3' });
     const again = await api(env, 'POST', `/api/projects/${tsPid}/problems/tsc`, {});
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe('TSC_RUNNING');
@@ -154,18 +154,66 @@ describe('Problémy: tsc --noEmit', () => {
     expect(i.run.state).toBe('errors');
     expect(i.run.diagnostics).toEqual([expect.objectContaining({ path: 'src/main é.ts', line: 1, col: 7, code: 'TS2322', severity: 'error' })]);
     const out = (await api(env, 'GET', `/api/projects/${tsPid}/output`)).body.entries;
-    expect(out.some((e: any) => e.source === 'tsc' && e.level === 'warn' && e.message.includes('1 chyb'))).toBe(true);
+    expect(out.some((e: any) => e.source === 'tsc' && e.level === 'warn' && e.message.includes('tsc -b') && e.message.includes('1 chyb'))).toBe(true);
+    // build režim nic nezapisuje (žádné .tsbuildinfo ani výstupy)
+    expect((await readdir(tsRoot)).sort()).toEqual(['node_modules', 'src', 'tsconfig.app.json', 'tsconfig.json', 'tsconfig.node.json', 'vite.config.ts']);
   });
 
   it('po opravě bez chyb; jednotlivý tsconfig; neplatné cesty', async () => {
     await writeFile(join(tsRoot, 'src', 'main é.ts'), 'const n: number = 1;\nexport const m = n;\n');
     await api(env, 'POST', `/api/projects/${tsPid}/problems/tsc`, { configs: ['tsconfig.app.json'] });
     const i = await done();
-    expect(i.run).toMatchObject({ state: 'ok', diagnostics: [], configs: ['tsconfig.app.json'] });
+    expect(i.run).toMatchObject({ state: 'ok', mode: 'project', diagnostics: [], configs: ['tsconfig.app.json'] });
     let r = await api(env, 'POST', `/api/projects/${tsPid}/problems/tsc`, { configs: ['../hledani/tsconfig.json'] });
     expect(r.status).toBe(400);
     r = await api(env, 'POST', `/api/projects/${tsPid}/problems/tsc`, { configs: ['neni.json'] });
     expect(r.status).toBe(404);
+  });
+
+  it('composite projekty: build režim najde skutečné chyby (tsc -p jen TS6305), na disk nic nezapíše', async () => {
+    const cPid = await createProject(env, 'ts-composite');
+    const cRoot = join(env.projectsRoot, 'ts-composite');
+    await mkdir(join(cRoot, 'node_modules'), { recursive: true });
+    await symlink(repoTs, join(cRoot, 'node_modules', 'typescript'));
+    for (const [dir, refs] of [
+      ['a', []],
+      ['b', [{ path: '../a' }]],
+    ] as const) {
+      await mkdir(join(cRoot, dir, 'src'), { recursive: true });
+      await writeFile(
+        join(cRoot, dir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: { composite: true, strict: true, outDir: 'dist', rootDir: 'src', module: 'nodenext', types: [] },
+          include: ['src'],
+          references: refs,
+        }),
+      );
+    }
+    await writeFile(join(cRoot, 'a', 'src', 'index.ts'), 'export const x: number = 1;\n');
+    await writeFile(join(cRoot, 'b', 'src', 'index.ts'), 'import { x } from "../../a/src/index.js";\nexport const y: string = x;\n');
+    await writeFile(join(cRoot, 'tsconfig.json'), JSON.stringify({ files: [], references: [{ path: './a' }, { path: './b' }] }));
+    const files = async () => (await readdir(cRoot, { recursive: true })).filter((f) => !f.startsWith('node_modules')).sort();
+    const before = await files();
+    const info = async () => (await api(env, 'GET', `/api/projects/${cPid}/problems/tsc`)).body;
+    const finished = () => waitFor(info, (i: any) => i.run && i.run.state !== 'running', 'konec tsc', 60_000);
+
+    // tsc --noEmit -p b: reference nejsou sestavené → jen TS6305
+    await api(env, 'POST', `/api/projects/${cPid}/problems/tsc`, { configs: ['b/tsconfig.json'], mode: 'project' });
+    let i = await finished();
+    expect(i.run.diagnostics.map((d: any) => d.code)).toEqual(['TS6305']);
+
+    await api(env, 'POST', `/api/projects/${cPid}/problems/tsc`, {});
+    i = await finished();
+    expect(i.run).toMatchObject({ mode: 'build', state: 'errors' });
+    expect(i.run.diagnostics).toEqual([expect.objectContaining({ path: 'b/src/index.ts', line: 2, code: 'TS2322' })]);
+    expect(await files()).toEqual(before);
+
+    // chyba v upstream projektu: hlásí se obě
+    await writeFile(join(cRoot, 'a', 'src', 'index.ts'), 'export const x: number = "s";\n');
+    await api(env, 'POST', `/api/projects/${cPid}/problems/tsc`, {});
+    i = await finished();
+    expect(i.run.diagnostics.map((d: any) => d.path).sort()).toEqual(['a/src/index.ts', 'b/src/index.ts']);
+    expect(await files()).toEqual(before);
   });
 
   it('zrušení běžící kontroly', async () => {

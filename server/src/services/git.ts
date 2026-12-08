@@ -16,6 +16,12 @@ export interface GitRunOptions {
   network?: boolean;
   /** jen čtení: GIT_OPTIONAL_LOCKS=0 (status nezapisuje index, nekonkuruje agentům o index.lock) */
   readOnly?: boolean;
+  /**
+   * Bez GIT_LITERAL_PATHSPECS – jen pro příkazy, které interně používají „magické“ pathspecy
+   * (`git stash -u` volá clean s `:/`; s doslovnými pathspecy nesledované soubory uloží, ale nesmaže).
+   * Případné cesty pak musí mít explicitní `:(literal)`.
+   */
+  magicPathspecs?: boolean;
 }
 
 export interface GitRunResult {
@@ -47,7 +53,10 @@ const ENV_DROP = [
   'GIT_SEQUENCE_EDITOR',
 ];
 
-export function gitEnv(opts: { network?: boolean; readOnly?: boolean } = {}, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function gitEnv(
+  opts: { network?: boolean; readOnly?: boolean; magicPathspecs?: boolean } = {},
+  base: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
   const env = sanitizedEnv(base);
   for (const k of ENV_DROP) delete env[k];
   for (const k of Object.keys(env)) if (k.startsWith('VSCODE_GIT_')) delete env[k];
@@ -66,6 +75,7 @@ export function gitEnv(opts: { network?: boolean; readOnly?: boolean } = {}, bas
     LANG: 'C.UTF-8',
   });
   if (opts.readOnly) env.GIT_OPTIONAL_LOCKS = '0';
+  if (opts.magicPathspecs) delete env.GIT_LITERAL_PATHSPECS;
   if (opts.network) {
     const ssh = base.GIT_SSH_COMMAND?.trim() || 'ssh';
     env.GIT_SSH_COMMAND = `${ssh} -o BatchMode=yes`;

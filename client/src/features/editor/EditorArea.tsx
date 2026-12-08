@@ -5,6 +5,7 @@ import { activeProject, activeProjectId, notify } from '../../app/store';
 import { openContextMenu } from '../../components/ContextMenu';
 import { confirmDialog } from '../../components/Dialog';
 import { FileIcon } from '../explorer/file-icons';
+import './typings-store';
 import {
   acceptDisk,
   activateTab,
@@ -187,7 +188,14 @@ function Banners({ file }: { file: OpenFileState }) {
           <button
             class="btn btn-small"
             onClick={async () => {
-              if (await confirmDialog({ title: 'Zahodit tvé změny?', message: 'Buffer se nahradí verzí z disku. Změny lze vrátit přes Ctrl+Z.', confirmLabel: 'Načíst z disku', danger: true }))
+              if (
+                await confirmDialog({
+                  title: 'Zahodit tvé změny?',
+                  message: 'Buffer se nahradí verzí z disku. Změny lze vrátit přes Ctrl+Z.',
+                  confirmLabel: 'Načíst z disku',
+                  danger: true,
+                })
+              )
                 acceptDisk(file.key);
             }}
           >
@@ -239,7 +247,11 @@ function ImageViewer({ file }: { file: OpenFileState }) {
   return (
     <div class="image-viewer">
       <div class="image-frame">
-        <img src={src} alt={file.path} onLoad={(e) => setDims(`${(e.target as HTMLImageElement).naturalWidth} × ${(e.target as HTMLImageElement).naturalHeight} px`)} />
+        <img
+          src={src}
+          alt={file.path}
+          onLoad={(e) => setDims(`${(e.target as HTMLImageElement).naturalWidth} × ${(e.target as HTMLImageElement).naturalHeight} px`)}
+        />
       </div>
       <div class="muted small">
         <ImageIcon size={12} /> {file.path} · {file.mime} · {fmtSize(file.size)}
