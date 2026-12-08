@@ -29,6 +29,8 @@ import {
   type OpenFileState,
 } from './editor-store';
 import { Welcome } from './Welcome';
+import { projectDiff } from '../git/git-store';
+import { GitDiffPane, GitDiffTab } from '../git/GitDiffPane';
 
 type MonacoModule = typeof import('./monaco');
 
@@ -42,7 +44,9 @@ export function EditorArea() {
   }, [pid]);
 
   const tabs = activeTabs.value;
-  const file = activeFile.value;
+  const gitDiff = projectDiff.value;
+  // Porovnání z Gitu se zobrazí místo aktivního souboru (soubor zůstane otevřený).
+  const file = gitDiff?.active ? null : activeFile.value;
   const showDiff = !!file && diffKey.value === file.key && !!file.conflict;
 
   return (
@@ -53,7 +57,8 @@ export function EditorArea() {
         {/* Monaco instance zůstává v DOM – přepínání záložek jen mění model. */}
         <MonacoHost visible={!!file && file.kind === 'text' && !showDiff} fileKey={file?.kind === 'text' ? file.key : null} />
         {showDiff && <DiffView file={file} />}
-        {!file && <Welcome />}
+        {gitDiff?.active && <GitDiffPane d={gitDiff} />}
+        {!file && !gitDiff?.active && <Welcome />}
         {file?.kind === 'loading' && <div class="placeholder">Načítám {file.path}…</div>}
         {file?.kind === 'error' && (
           <div class="placeholder">
@@ -88,7 +93,8 @@ export function EditorArea() {
 
 function TabBar({ tabs }: { tabs: string[] }) {
   const files = openFiles.value;
-  const active = activeKey.value;
+  const gitDiff = projectDiff.value;
+  const active = gitDiff?.active ? null : activeKey.value;
   const project = activeProject.value;
   return (
     <div class="tabbar" role="tablist">
@@ -143,6 +149,7 @@ function TabBar({ tabs }: { tabs: string[] }) {
             </div>
           );
         })}
+        {gitDiff && <GitDiffTab d={gitDiff} />}
       </div>
       <button
         class="icon-btn tabbar-menu"

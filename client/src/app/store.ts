@@ -299,12 +299,14 @@ export async function logout(): Promise<void> {
 
 /* ---------------- akce s relacemi ---------------- */
 
-export async function createTerminal(projectId: string, cwd?: string): Promise<void> {
+/** Nový terminál; `opts` jako řetězec = pracovní adresář. `prefill` se jen vepíše (Enter dá uživatel). */
+export async function createTerminal(projectId: string, opts?: string | { cwd?: string; prefill?: string; name?: string }): Promise<void> {
+  const body = typeof opts === 'string' ? { cwd: opts } : (opts ?? {});
   try {
-    const r = await api<{ session: TerminalSessionInfo }>('POST', `/api/projects/${projectId}/terminals`, cwd ? { cwd } : {});
+    const r = await api<{ session: TerminalSessionInfo }>('POST', `/api/projects/${projectId}/terminals`, body);
     if (!sessions.value.some((s) => s.id === r.session.id)) sessions.value = [...sessions.value, r.session];
     openSession(r.session.id);
-    if (!layout.value.panelVisible) setLayout({ panelVisible: true, bottomTab: 'terminal' });
+    if (!layout.value.panelVisible || layout.value.bottomTab !== 'terminal') setLayout({ panelVisible: true, bottomTab: 'terminal' });
   } catch (err) {
     notifyError('Nový terminál', err);
   }

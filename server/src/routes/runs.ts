@@ -83,7 +83,7 @@ export function registerRunRoutes(app: FastifyInstance, ctx: AppContext): void {
   app.get('/api/projects/:id/output', async (req) => {
     const { id } = ProjectParams.parse(req.params);
     ctx.projects.get(id);
-    return { entries: ctx.runs.outputOf(id) };
+    return { entries: ctx.output.of(id) };
   });
 
   /**

@@ -38,6 +38,15 @@ export const ERROR_CODES = [
   'PORT_IN_USE',
   'PORT_NOT_ALLOWED',
   'CONFIG_NOT_FOUND',
+  'GIT_UNAVAILABLE',
+  'NOT_A_GIT_REPO',
+  'GIT_FAILED',
+  'GIT_AUTH_REQUIRED',
+  'GIT_LOCKED',
+  'GIT_NO_UPSTREAM',
+  'GIT_IDENTITY_MISSING',
+  'NOTHING_TO_COMMIT',
+  'INVALID_BRANCH',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

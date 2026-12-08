@@ -162,7 +162,11 @@ export async function restoreTabs(projectId: string): Promise<void> {
 
 /* ---------------- otevírání ---------------- */
 
+/** Zvýší se při každé aktivaci souboru (např. skryje porovnání z Gitu). */
+export const fileActivated = signal<{ projectId: string; seq: number } | null>(null);
+
 function activate(projectId: string, key: string | null): void {
+  fileActivated.value = { projectId, seq: (fileActivated.value?.seq ?? 0) + 1 };
   activeTabByProject.value = { ...activeTabByProject.value, [projectId]: key };
   persistEditorPrefs(projectId);
 }

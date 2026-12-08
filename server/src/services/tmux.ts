@@ -256,6 +256,11 @@ export class Tmux {
     await this.run(['send-keys', '-t', `=${name}:`, key]);
   }
 
+  /** Vepíše text do panelu jako vstup z klávesnice (doslovně, bez Enter). */
+  async sendLiteral(name: string, text: string): Promise<void> {
+    await this.run(['send-keys', '-t', `=${name}:`, '-l', '--', text]);
+  }
+
   /** Znovu spustí příkaz v (mrtvém) panelu – log zůstane v jedné relaci. */
   async respawnPane(name: string, cwd: string, command: string[], env: Record<string, string> = {}): Promise<void> {
     if (command.length < 2) throw new Error('Příkaz musí mít alespoň 2 argumenty.');

@@ -15,6 +15,8 @@ export type ServerEvent =
   | { type: 'run'; seq: number; run: RunInfo }
   | { type: 'run-removed'; seq: number; runId: string; projectId: string }
   | { type: 'run-configs'; seq: number; projectId: string; configs: RunConfig[] }
-  | { type: 'output'; seq: number; entry: OutputEntry };
+  | { type: 'output'; seq: number; entry: OutputEntry }
+  /** Změna v repozitáři (index, HEAD, refs) – jen signál, klient si stáhne status. */
+  | { type: 'git-changed'; seq: number; projectId: string };
 
 export type ServerEventPayload = ServerEvent extends infer E ? (E extends { seq: number } ? Omit<E, 'seq'> : never) : never;

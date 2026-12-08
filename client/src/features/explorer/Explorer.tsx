@@ -10,6 +10,7 @@ import { confirmDialog, promptDialog } from '../../components/Dialog';
 import { openContextMenu, type MenuEntry } from '../../components/ContextMenu';
 import { activeKey, onEntryDeleted, onEntryRenamed, openFile, openFiles } from '../editor/editor-store';
 import { FileIcon } from './file-icons';
+import { gitDecorations } from '../git/git-store';
 
 /* ---------------- stav stromu aktivního projektu ---------------- */
 
@@ -257,6 +258,7 @@ export function Explorer() {
   const rootState = tree.value[''];
   const files = openFiles.value;
   const openPaths = new Map(Object.values(files).filter((f) => f.projectId === project.id).map((f) => [f.path, f]));
+  const decos = gitDecorations.value;
   const activePath = activeKey.value?.startsWith(project.id + ':') ? activeKey.value.slice(project.id.length + 1) : null;
 
   const activateRow = (e: TreeEntry) => {
@@ -400,6 +402,8 @@ export function Explorer() {
           const isOpen = isDir && expanded.value.has(e.path);
           const loading = isOpen && tree.value[e.path]?.status === 'loading';
           const of = openPaths.get(e.path);
+          const deco = isDir ? null : decos.files.get(e.path);
+          const dirDeco = isDir ? decos.dirs.get(e.path) : undefined;
           return (
             <div
               key={e.path}
@@ -434,7 +438,7 @@ export function Explorer() {
             >
               <span class="twisty">{isDir ? isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} /> : null}</span>
               <FileIcon name={e.name} dir={isDir} open={isOpen} symlink={e.type === 'symlink' && !isDir} />
-              <span class="tree-name">{e.name}</span>
+              <span class={`tree-name${deco ? ` git-${deco.cls}` : dirDeco ? ` git-${dirDeco}` : ''}`}>{e.name}</span>
               {loading && <span class="muted small">…</span>}
               {of?.dirty && (
                 <span class="dirty-dot" title="Neuložené změny">
@@ -442,6 +446,12 @@ export function Explorer() {
                 </span>
               )}
               {of && !of.dirty && <span class="open-dot" title="Otevřeno v editoru" />}
+              {deco && (
+                <span class={`git-letter s-${deco.cls}`} title={`Git: ${deco.title}`}>
+                  {deco.letter}
+                </span>
+              )}
+              {dirDeco && <span class={`git-dirdot s-${dirDeco}`} title="Obsahuje změny (Git)" />}
             </div>
           );
         })}

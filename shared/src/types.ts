@@ -192,7 +192,7 @@ export interface OutputEntry {
   ts: string;
   projectId: string;
   level: OutputLevel;
-  source: 'run';
+  source: 'run' | 'git';
   message: string;
   runId?: string;
 }
@@ -205,4 +205,80 @@ export interface PreviewCheck {
   /** důvod, proč nelze vložit / není dostupná */
   reason: string | null;
   status: number | null;
+}
+
+/* ---------------- Git ---------------- */
+
+/** Písmeno stavu souboru v dané sekci (staged: X, unstaged: Y, ? = nesledovaný, U = konflikt). */
+export type GitFileStatus = 'M' | 'A' | 'D' | 'R' | 'C' | 'T' | 'U' | '?';
+
+export interface GitChange {
+  /** cesta relativní k projektu */
+  path: string;
+  /** původní cesta u přejmenování/kopie (relativní k projektu; null = není nebo leží mimo projekt) */
+  origPath: string | null;
+  status: GitFileStatus;
+  /** u konfliktu kód XY z gitu (např. UU, AA, DU) */
+  conflict?: string;
+  submodule: boolean;
+}
+
+export type GitOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect';
+
+export interface GitStatus {
+  isRepo: true;
+  /** null = odpojená HEAD (detached) */
+  branch: string | null;
+  /** krátký hash HEAD (null u repozitáře bez commitu) */
+  head: string | null;
+  /** repozitář zatím nemá žádný commit */
+  initial: boolean;
+  upstream: string | null;
+  /** null = upstream neexistuje / git počty neposkytl */
+  ahead: number | null;
+  behind: number | null;
+  operation: GitOperation | null;
+  staged: GitChange[];
+  unstaged: GitChange[];
+  untracked: GitChange[];
+  conflicted: GitChange[];
+  /** změny repozitáře mimo adresář projektu (projekt je podadresář repozitáře) */
+  outside: { staged: number; other: number };
+  /** cesta projektu v repozitáři ('' = kořen repozitáře, jinak 'sub/dir/') */
+  prefix: string;
+  /** seznamy byly zkráceny (příliš mnoho změn) */
+  truncated: boolean;
+  /** 'normal' = nesledované adresáře jsou jedna položka (příliš mnoho nesledovaných souborů) */
+  untrackedMode: 'all' | 'normal';
+}
+
+export type GitStatusResponse = GitStatus | { isRepo: false; reason: string | null };
+
+export type GitDiffMode = 'staged' | 'unstaged' | 'untracked' | 'conflict';
+
+export interface GitDiff {
+  path: string;
+  mode: GitDiffMode;
+  originalLabel: string;
+  modifiedLabel: string;
+  /** null = strana neexistuje (nový / smazaný soubor) */
+  original: string | null;
+  modified: string | null;
+  binary: boolean;
+  tooLarge: boolean;
+  submodule: boolean;
+}
+
+export interface GitBranches {
+  current: string | null;
+  local: { name: string; upstream: string | null }[];
+  remote: string[];
+  remotes: string[];
+}
+
+export interface GitOpResult {
+  /** zkrácený výstup gitu (stdout + stderr, např. výstup hooků) */
+  output: string;
+  /** u commitu krátký hash */
+  commit?: string;
 }

@@ -2,14 +2,14 @@
 
 Legenda: **✅ auto** = ověřeno automatickým testem · **🖐 ručně** = nutné ověřit uživatelem ve WSL/Windows · **⏳** = etapa ještě není implementovaná · **◐** = částečně
 
-Stav k 2026-12-08 (etapy 0–3 = MVP).
+Stav k 2026-12-08 (etapy 0–3 = MVP, etapa 4 – Git).
 
 ## MVP
 
 | Kritérium | Stav | Kde ověřeno / poznámka |
 |---|---|---|
 | Po instalaci ve WSL2 lze otevřít IDE v Chrome ve Windows na zdokumentované localhost adrese | 🖐 ručně | E2E běží v Chromiu uvnitř WSL. Přístup z Windows přes localhost forwarding (WSL v režimu `nat`) musí ověřit uživatel |
-| Rozhraní odpovídá layoutu mockupu, panely mají měnitelnou velikost a viditelnost, stav UI se po reloadu obnoví | ✅ auto ◐ | `e2e: layout…` (splitter, skrytí náhledu, reload), `e2e: záložky přežijí reload`, náhled s úlohou (`e2e/run.spec.ts`). Obsah panelu Git přibude v etapě 4 |
+| Rozhraní odpovídá layoutu mockupu, panely mají měnitelnou velikost a viditelnost, stav UI se po reloadu obnoví | ✅ auto ◐ | `e2e: layout…` (splitter, skrytí náhledu, reload), `e2e: záložky přežijí reload`, náhled s úlohou (`e2e/run.spec.ts`), Git panel v railu i spodní záložce (`e2e/git.spec.ts`) |
 | Backend nepřijímá nepovolený Host/Origin ani neautorizované REST a WS požadavky | ✅ auto | `integration/security.test.ts`, `e2e: stránka z jiného localhost originu…` |
 | Otevření povoleného projektu zobrazí složky a soubory; cesta mimo kořen (`../`, symlink) je odmítnuta | ✅ auto | `e2e: přidání projektu a Explorer…`, `integration/files: cesty mimo projekt…`, `unit/file-service` (symlink ven), `unit/project-service` |
 | `src/main.ts` lze upravit v Monacu a uložit Ctrl+S | ✅ auto | `e2e: otevření v Monacu, úprava a Ctrl+S…` (ověřuje obsah na disku) |
@@ -28,13 +28,13 @@ Stav k 2026-12-08 (etapy 0–3 = MVP).
 
 | Kritérium | Stav |
 |---|---|
-| Git panel (status, diff, stage/unstage, commit) | ⏳ etapa 4 |
-| Git s názvy obsahujícími mezery, pomlčky, češtinu | ⏳ etapa 4 |
+| Git panel (status, diff, stage/unstage, commit) | ✅ auto – `integration/git.test.ts` (status všech sekcí, diff index/HEAD/pracovní strom/nový/smazaný/binární/přejmenovaný/konflikt, stage/unstage, commit, větve, fetch/pull/push s lokálním remote, přihlášení → 403, podadresář repa, merge konflikt), `e2e/git.spec.ts` (UI: dekorace, DiffEditor, zaškrtávátka, commit, nová větev, push -u, dialog přihlášení → terminál). Skutečný GitHub/GitLab remote s SSH/HTTPS přihlášením 🖐 ručně |
+| Git s názvy obsahujícími mezery, pomlčky, češtinu | ✅ auto – `a b.ts`, `-dash.ts`, `čeština.ts`, `nový soubor.ts`, `x*.ts` (doslovně, ne jako vzor), větev `feature/č-1` (integrace + e2e) |
 | Codex a Claude Code v samostatných relacích | ⏳ etapa 5 (Codex v tomto prostředí není nainstalován) |
-| Odpojení agenta nepřeruší tmux relaci | ◐ mechanismus je stejný jako u shellových relací (✅ auto), agentní profily ⏳ |
-| Přepínání projektů nemíchá relace, editory, Git ani preview | ◐ relace, editorové záložky, úlohy, konfigurace, Výstup a náhled jsou vázané na projekt; automatický test přepínání dvou projektů zatím chybí. Git ⏳ |
+| Odpojení agenta nepřeruší tmux relaci; změny na disku se objeví v Exploreru a Git panelu | ◐ mechanismus relací je stejný jako u shellových (✅ auto); změny zvenku v Exploreru i Git panelu ✅ auto (`e2e/git.spec.ts`, `git-changed` po `git add` z terminálu v integraci); agentní profily ⏳ etapa 5 |
+| Přepínání projektů nemíchá relace, editory, Git ani preview | ◐ relace, editorové záložky, úlohy, konfigurace, Výstup, náhled, Git status, porovnání a rozepsaná zpráva commitu jsou vázané na projekt; automatický test přepínání dvou projektů zatím chybí |
 | Velké množství výstupu nezpůsobí neomezený růst paměti | ✅ auto ◐ | flow control (ACK + pause/resume, limit fronty WS). Test `seq 1 200000`. Souborové změny: dávky s limitem 500 → `fs-resync` (integrace, 700 souborů). Zátěžový test velkého repozitáře ⏳ etapa 6 |
-| README: instalace, spuštění, konfigurace, potíže, bezpečnost, ukončení relací | ✅ (pro etapy 0–3) |
+| README: instalace, spuštění, konfigurace, potíže, bezpečnost, ukončení relací | ✅ (pro etapy 0–4) |
 
 ## Ruční kontrolní seznam (WSL + Windows)
 
@@ -54,3 +54,7 @@ Stav k 2026-12-08 (etapy 0–3 = MVP).
 14. Spustit dev server ručně v terminálu IDE (`npm run dev`) a pak ▶: IDE má nahlásit obsazený port a nic neukončit.
 15. Stop: dev server skončí, port se uvolní (`ss -ltn | grep 5174`), ostatní terminály a procesy běží dál.
 16. Restartovat backend (`Ctrl+C` na `npm start`, znovu `npm start`) při běžící úloze: úloha běží dál, náhled se znovu zobrazí a Stop funguje.
+17. Otevřít skutečný projekt s Git repozitářem (ne jen testovací): změnit soubor, zkontrolovat písmeno v Exploreru, porovnání, stage, commit. `git log` v terminálu musí ukázat commit se zadanou zprávou a tvou identitou.
+18. Push/pull na skutečný remote (GitHub/GitLab) přes SSH i HTTPS. Bez přihlášení se má objevit dialog „Vyžaduje přihlášení“ a nabídnutý terminál s předvyplněným příkazem; po přihlášení v terminálu má akce z panelu projít.
+19. Spustit v terminálu `git checkout -b x` nebo nechat soubory změnit agentem: Git panel a stavová lišta se aktualizují bez ručního obnovení.
+20. Projekt na `/mnt/c/…` s repozitářem: status funguje (pomaleji), případná hláška o `safe.directory` je srozumitelná.

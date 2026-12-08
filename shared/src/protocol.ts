@@ -74,6 +74,8 @@ export const CreateTerminalRequest = z.object({
   cwd: z.string().max(4096).optional(),
   cols: cols.optional(),
   rows: rows.optional(),
+  /** text vepsaný do příkazového řádku (uživatel ho sám potvrdí Enterem) */
+  prefill: z.lazy(() => TerminalPrefill).optional(),
 });
 
 export const PatchTerminalRequest = z.object({
@@ -189,3 +191,53 @@ export const BridgeMessage = z.discriminatedUnion('type', [
 ]);
 export type BridgeMessage = z.infer<typeof BridgeMessage>;
 export type CameraAction = 'reset' | 'fit' | 'top' | 'front';
+
+/* ---------- Git ---------- */
+
+/** Text, který se jen vepíše do nového terminálu (bez Enter) – např. `git push` k ručnímu přihlášení. */
+export const TerminalPrefill = z
+  .string()
+  .min(1)
+  .max(300)
+  .refine((s) => !/[\u0000-\u001f\u007f]/.test(s), 'Text nesmí obsahovat řídicí znaky.')
+  .refine((s) => !s.startsWith('-'), 'Text nesmí začínat pomlčkou.');
+
+const gitPath = z.string().min(1).max(4096);
+export const GIT_MAX_PATHS = 10_000;
+
+export const GitPathsRequest = z.object({
+  paths: z.array(gitPath).min(1).max(GIT_MAX_PATHS),
+});
+export type GitPathsRequest = z.infer<typeof GitPathsRequest>;
+
+export const GitDiffQuery = z.object({
+  path: gitPath,
+  mode: z.enum(['staged', 'unstaged', 'untracked', 'conflict']),
+});
+
+export const GIT_MAX_MESSAGE = 64 * 1024;
+export const GitCommitRequest = z.object({
+  message: z
+    .string()
+    .max(GIT_MAX_MESSAGE)
+    .refine((m) => m.trim().length > 0, 'Zpráva commitu nesmí být prázdná.')
+    .refine((m) => !m.includes('\0'), 'Zpráva nesmí obsahovat znak NUL.'),
+});
+
+export const GitPushRequest = z.object({
+  /** nastavit upstream (`push -u <remote> <větev>`) – jen po potvrzení uživatelem */
+  setUpstream: z.boolean().default(false),
+});
+
+/** Název větve: základní kontrola na klientu i serveru, úplnou dělá `git check-ref-format --branch`. */
+export const GitBranchName = z
+  .string()
+  .min(1)
+  .max(250)
+  .refine((s) => !s.startsWith('-'), 'Název větve nesmí začínat pomlčkou.')
+  .refine((s) => !/[\u0000- \u007f~^:?*[\\]/.test(s), 'Název větve obsahuje nepovolený znak.');
+
+export const GitSwitchRequest = z.object({
+  branch: GitBranchName,
+  create: z.boolean().default(false),
+});

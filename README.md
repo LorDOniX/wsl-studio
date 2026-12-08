@@ -1,6 +1,6 @@
 # WSL Studio
 
-Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeči ve Windows na `localhost`. Pracuje se skutečnými soubory a procesy WSL; terminály jsou skutečné Linuxové PTY v relacích `tmux`, které přežijí reload stránky, zavření prohlížeče i restart backendu. Dev server projektu (např. Vite) se spouští jako úloha v tmux a jeho výstup se zobrazuje v náhledu vedle editoru.
+Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeči ve Windows na `localhost`. Pracuje se skutečnými soubory a procesy WSL; terminály jsou skutečné Linuxové PTY v relacích `tmux`, které přežijí reload stránky, zavření prohlížeče i restart backendu. Dev server projektu (např. Vite) se spouští jako úloha v tmux a jeho výstup se zobrazuje v náhledu vedle editoru. Git panel ukazuje skutečný stav repozitáře (status, diff, stage, commit, větve, pull/push).
 
 - Zadání: [`docs/WSL-Studio-zadani.md`](docs/WSL-Studio-zadani.md), vizuální předloha [`docs/WSL-Studio-vizualizace.png`](docs/WSL-Studio-vizualizace.png)
 - Návrh implementace: [`docs/navrh-implementace.md`](docs/navrh-implementace.md)
@@ -15,11 +15,11 @@ Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeč
 | 1 – Terminál | xterm.js, node-pty, WS, tmux, reconnect, více relací | **hotovo** |
 | 2 – Soubory/editor | Explorer, Monaco, watcher, konflikty, hledání názvů souborů (Ctrl+P), Problémy | **hotovo** |
 | 3 – Run/preview | npm skripty a konfigurace úloh, Stop jen stromu úlohy, náhled v iframe, HMR, bridge statistik, panel Výstup, ukázka `examples/three-terrain` | **hotovo** (= MVP) |
-| 4 – Git | status, diff, stage, commit | čeká |
+| 4 – Git | status, diff (Monaco DiffEditor), stage/unstage, commit, větve, fetch/pull/push, dekorace Exploreru, změny zvenku automaticky | **hotovo** |
 | 5 – Agenti | Codex, Claude Code | čeká |
 | 6 – Stabilizace | fulltextové hledání, Výstup, zátěž | čeká |
 
-Etapy 0–3 tvoří MVP. Ovládací prvky dalších etap (Git, Agenti, Ladění) jsou v UI vidět podle mockupu, ale jsou neaktivní a tooltip uvádí, ve které etapě přibudou.
+Etapy 0–3 tvoří MVP. Ovládací prvky dalších etap (Agenti, Ladění) jsou v UI vidět podle mockupu, ale jsou neaktivní a tooltip uvádí, ve které etapě přibudou.
 
 ## Požadavky
 
@@ -129,7 +129,7 @@ tmux -L wsl-studio kill-server       # ukončí všechny relace WSL Studio
 - **Restart** běžící úlohy ji nejdřív zastaví stejným postupem. Opakované spuštění použije stejnou tmux relaci (log se před tím vymaže). **Zavřít** ukončí relaci úlohy (jen když neběží).
 - **Náhled** (pravý panel) ukazuje úlohu vybranou v rozbalovacím seznamu, jinak naposledy spuštěnou úlohu s portem. Nabízí obnovit, otevřít v nové kartě, maximalizovat a pevné viewporty (celá plocha, mobil 375×667, tablet 768×1024, notebook 1280×800; pevný viewport se zmenší, aby se vešel). Když úloha neběží, port ještě neodpovídá, stránka není dostupná nebo zakazuje vložení do rámu (`X-Frame-Options`, CSP `frame-ancestors`), náhled to řekne a nabídne log nebo otevření v nové kartě – **ochranu cílové stránky nijak neobchází**.
 - **HMR** funguje, protože Vite běží přímo ve WSL na skutečných souborech: Ctrl+S v editoru → watcher Vite → aktualizace v náhledu.
-- **Výstup** (spodní panel): události úloh (spuštění, připravenost, konec, varování portu) s odkazem na log. Počet nových varování je u záložky. Úplný výstup procesu je v terminálu úlohy.
+- **Výstup** (spodní panel): události úloh (spuštění, připravenost, konec, varování portu) s odkazem na log a výsledky Git operací (commit, fetch/pull/push, přepnutí větve, chyby). Počet nových varování je u záložky. Úplný výstup procesu je v terminálu úlohy.
 
 ### Bridge statistik (volitelný)
 
@@ -147,6 +147,21 @@ cd examples/three-terrain && npm install
 ```
 
 V IDE přidej projekt `wsl-studio/examples/three-terrain` (repo leží v `~/projekty`), v ▶ spusť `dev`, v „Spravovat úlohy…“ nastav port náhledu **5174** (nebo klikni „Použít pro náhled“), a pak uprav třeba `COLORS` v `src/terrain.ts` a ulož.
+
+## Git
+
+Git panel je v levé liště (ikona větve, s počtem změněných souborů) a zároveň ve spodní záložce **Git**. Pracuje s git CLI ve WSL nad skutečným repozitářem projektu; nic se necommituje ani nepushuje samo.
+
+- **Stav:** větev (nebo odpojená HEAD), upstream a ↑ahead ↓behind (podle posledního fetch), probíhající merge/rebase/cherry-pick, seznamy *Konflikty*, *Připravené změny* (staged), *Změny* (unstaged) a *Nesledované*. Stav se obnoví sám po změně souborů (watcher), po změně `.git/HEAD`, indexu nebo refs (např. `git` v terminálu nebo agent), po operacích, při návratu do okna a ručně ⟳.
+- **Explorer** značí soubory písmenem a barvou: **M** změněný, **A** přidaný, **U** nesledovaný, **D** smazaný, **R** přejmenovaný, **C** konflikt. Složka se změnami má tečku.
+- **Porovnání:** klik na soubor otevře Monaco DiffEditor jako záložku editoru (jen ke čtení): *Změny* = index ↔ pracovní strom, *Připravené* = HEAD ↔ index (u přejmenování z původní cesty), *Nesledované* = prázdné ↔ soubor, *Konflikt* = HEAD ↔ soubor s konfliktními značkami. Binární soubory a soubory nad 2 MB se jen označí.
+- **Stage/unstage:** zaškrtávátko u souboru, nebo **+** / **−** u sekce pro všechny. Konflikt se označí jako vyřešený (`git add`) až po potvrzení.
+- **Commit:** zpráva (Ctrl+Enter) se předá gitu přes stdin beze změny (`--cleanup=whitespace`, řádky s `#` zůstanou). Spouští se hooky repozitáře (limit 5 min). Rozepsaná zpráva se pamatuje per projekt. Pokud je projekt podadresář repozitáře a v repozitáři jsou připravené změny mimo projekt, IDE na to upozorní – commit by je zahrnul.
+- **Větve:** tlačítko s názvem větve nabídne lokální větve, vzdálené větve (přepnutí vytvoří sledující lokální větev) a *Nová větev…* (`git switch -c`). Máš-li v editoru neuložené soubory, IDE se nejdřív zeptá. Přepnutí, které by přepsalo necommitnuté změny, git odmítne.
+- **Fetch / Pull / Push:** fetch běží hned, pull (`git pull --ff-only`, nikdy merge commit) a push s potvrzením. Větev bez upstreamu nabídne `git push -u origin <větev>`. Odmítnutý push se jen oznámí (**žádný force push**). Průběh je vidět v hlavičce panelu a ve stavové liště, výsledek ve **Výstupu**.
+- **Přihlášení:** git běží neinteraktivně (`GIT_TERMINAL_PROMPT=0`, SSH `BatchMode=yes`, `GCM_INTERACTIVE=never`) a IDE žádné přihlašovací údaje nepřijímá ani neukládá. Když remote vyžaduje přihlášení, IDE nabídne **terminál s předvyplněným příkazem** (např. `git push`), který potvrdíš Enterem a přihlásíš se tam (SSH klíč, token, credential helper). Klíč bez hesla, SSH agent (pokud ho backend zdědil v `SSH_AUTH_SOCK` – tedy pokud běžel při `npm start`) a nastavený credential helper git z panelu použije normálně; ptát se na heslo ale nemůže.
+- **Neimplementováno záměrně:** discard/restore pracovních změn, reset, force push, stash, rebase, merge – to patří do terminálu.
+- **Názvy souborů** s mezerami, pomlčkou na začátku, češtinou i znaky `* ? [ ] :` fungují: cesty jdou gitu přes stdin oddělené NUL a pathspecy se berou doslova (`GIT_LITERAL_PATHSPECS=1`).
 
 ## Soubory a editor
 
@@ -179,6 +194,7 @@ Webový terminál má plná oprávnění tvého WSL uživatele, včetně příst
 - **Hlavičky:** CSP s `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`.
 - **Náhled:** aplikace v náhledu běží na jiném originu (`localhost:<port úlohy>`), takže na API ani WebSocket IDE nedosáhne (viz výše) a nemůže číst DOM IDE. Iframe má `sandbox` bez `allow-top-navigation` (nepřesměruje IDE) a `referrerpolicy="no-referrer"`. Do náhledu jde vložit jen `localhost`/`127.0.0.1` s portem z konfigurace úlohy. Kontrola dostupnosti (`/preview-check`) se ptá jen na loopback a jen na porty náhledu daného projektu, takže ji nelze zneužít jako proxy.
 - **Úlohy:** spouští se jen skript, který v `package.json` skutečně existuje, a argumenty jdou jako samostatné položky (žádné skládání shellového řetězce).
+- **Git:** `spawn('git', [...])` bez shellu, cesty přes stdin (NUL) a doslovné pathspecy, cesty mimo projekt a do `.git` se odmítnou, název větve se ověří (`git check-ref-format --branch`, nesmí začínat `-`). Žádné destruktivní operace. Přihlašovací údaje IDE nikdy nepřijímá; proměnné jako `GIT_DIR` nebo `GIT_ASKPASS` z prostředí backendu se gitu nepředávají.
 - **Procesy:** spouštějí se výhradně jako `execFile`/`spawn` s polem argumentů a bez shellu. Neexistuje žádný obecný `exec` endpoint.
 - **Prostředí:** shell v relacích nedostane proměnné backendu (`npm_*`, `WSL_STUDIO_*`, `NODE_OPTIONS`…). Tokeny ani prostředí se nelogují.
 - **Root:** backend odmítne start pod rootem.
@@ -209,11 +225,17 @@ Známá omezení:
 | Náhled z Windows nefunguje, i když IDE ano | Port dev serveru musí být z Windows dostupný přes localhost forwarding stejně jako port IDE (zatím ručně neověřeno). Vite na `localhost` může poslouchat jen na `::1`; pokud forwarding v režimu `nat` IPv6 nepřenese, zkus `--host 127.0.0.1`. |
 | Úloha běží s jinou verzí Node | Úloha používá login shell, tedy `nvm alias default`. `nvm alias default 24` nebo `.nvmrc` + `nvm use` ve skriptu. |
 | Úloha nejde zastavit | Stop eskaluje Ctrl+C → SIGTERM → SIGKILL na strom procesů úlohy (max. ~10 s). Procesy, které se od stromu odpojily (`setsid`, démoni), nezasáhne – ukonči je ručně. |
+| Git panel: „Projekt není Git repozitář“ | Projekt (ani žádný nadřazený adresář) není repozitář. `git init` v terminálu – panel nabídne terminál s předvyplněným příkazem. |
+| Git: „Git nezná tvé jméno a e-mail“ | `git config --global user.name "Jméno"` a `git config --global user.email "email@example.com"` v terminálu |
+| Git: „vyžaduje přihlášení“ | Otevři nabídnutý terminál a spusť příkaz tam (SSH: `ssh-add`, HTTPS: token / credential helper, např. `git config --global credential.helper store` nebo Git Credential Manager). Potom zkus akci v panelu znovu. |
+| Git: „s repozitářem právě pracuje jiný proces (index.lock)“ | Běží jiný git (agent, terminál)? Počkej. Pokud ne, smaž `.git/index.lock` ručně. |
+| Git: odmítá repozitář „dubious ownership“ | Repozitář patří jinému uživateli (typicky `/mnt/c`). `git config --global --add safe.directory <cesta>` |
+| Git: pull hlásí, že fast-forward není možný | Lokální a vzdálená větev se rozešly. Sluč nebo rebasuj ručně v terminálu (`git pull --rebase` nebo `git merge`). |
 | Relace zmizely | Neběží tmux server: po `wsl --shutdown`, restartu Windows nebo `tmux kill-server` se relace neobnoví (jde o záměrné omezení). |
 
 ## Ověřené verze (2026-12-08)
 
-Node.js 24.2.0, npm 12.2.3, tmux 3.4, git 2.43.0, ripgrep 14.1.1, Ubuntu 24.04.5.
+Node.js 24.2.0, npm 12.2.3, tmux 3.4, git 2.43.0 (vyžadováno ≥ 2.26 kvůli `--pathspec-from-file`), ripgrep 14.1.1, Ubuntu 24.04.5.
 Balíčky: monaco-editor 0.58.0, chokidar 5.0.0, picomatch 4.0.7, fastify 5.12.8, @fastify/static 11.0.0, ws 8.23.1, node-pty 1.1.0, zod 4.6.7, preact 10.29.8, @preact/signals 2.11.4, @xterm/xterm 6.0.0 (addon-fit 0.11.0, addon-unicode11 0.9.0, addon-web-links 0.12.0, addon-webgl 0.19.0), lucide-preact 1.88.0, vite 8.4.1, typescript 5.9.3, tsx 4.23.15, vitest 5.1.2, @playwright/test 1.64.0.
 Ukázka `examples/three-terrain`: three 0.187.0, @types/three 0.187.0, vite 8.4.1, typescript 5.9.3.
 
@@ -221,8 +243,8 @@ Ukázka `examples/three-terrain`: three 0.187.0, @types/three 0.187.0, vite 8.4.
 
 ```text
 shared/   sdílené typy, zod schémata protokolu, kódy chyb, normalizace cest
-server/   Fastify + ws backend (auth, projekty, tmux, terminal manager, soubory, watcher, hledání, úlohy, náhled, události)
-client/   Preact UI (layout, xterm.js terminály, Explorer, Monaco editor, hledání, Problémy, úlohy, náhled, Výstup)
+server/   Fastify + ws backend (auth, projekty, tmux, terminal manager, soubory, watcher, hledání, úlohy, náhled, Git, události)
+client/   Preact UI (layout, xterm.js terminály, Explorer, Monaco editor, hledání, Problémy, úlohy, náhled, Výstup, Git)
 examples/ three-terrain – samostatný ukázkový projekt Vite + Three.js s bridgem
 scripts/  dev / token / sessions
 tests/    unit, integration (reálný tmux/PTY), e2e (Playwright)

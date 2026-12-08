@@ -3,6 +3,7 @@ import type { ProjectMeta } from '@wsls/shared';
 import { events, health, sessions, activeProjectId, resyncTick, watchStatus } from '../../app/store';
 import { api } from '../../services/api';
 import { activeFile, cursorInfo, autosave } from '../editor/editor-store';
+import { fetchRemote, gitBusy, openGitView, projectRepo } from '../git/git-store';
 
 /** Stav spojení s backendem – vždy symbol + text. */
 export function ConnectionPill() {
@@ -45,9 +46,27 @@ export function StatusBar() {
   const file = activeFile.value;
   const cur = cursorInfo.value;
   const watch = pid ? watchStatus.value[pid] : undefined;
+  const repo = projectRepo.value;
+  const busy = pid ? gitBusy.value[pid] : null;
   return (
     <footer class="statusbar">
       <span class="sb-item">{state === 'connected' ? '● připojeno' : state === 'failed' ? '✕ odpojeno' : '⟳ připojuji'}</span>
+      {repo && pid && (
+        <>
+          <button class="sb-item sb-btn" title="Git: větev (otevře panel Git)" onClick={openGitView}>
+            ⎇ {repo.branch ?? `HEAD ${repo.head ?? ''}`}
+            {repo.operation && ` (${repo.operation})`}
+          </button>
+          <button
+            class="sb-item sb-btn"
+            title={repo.upstream ? `↑ commity k odeslání, ↓ ke stažení (${repo.upstream}, podle posledního fetch). Kliknutím fetch.` : 'Větev nemá upstream'}
+            disabled={!!busy || !repo.upstream}
+            onClick={() => void fetchRemote(pid)}
+          >
+            {busy ? `⟳ ${busy}…` : repo.upstream ? `↑${repo.ahead ?? '?'} ↓${repo.behind ?? '?'}` : '↑↓ –'}
+          </button>
+        </>
+      )}
       {h && <span class="sb-item">WSL: {h.wslDistro ?? h.osName ?? '?'}</span>}
       {h && <span class="sb-item">Node (backend) {h.node}</span>}
       <span class="sb-item">

@@ -1,6 +1,6 @@
 # Architektura WSL Studio
 
-Podrobný návrh všech etap je v [`navrh-implementace.md`](navrh-implementace.md). Tento dokument popisuje **implementovaný** stav (etapy 0–3 = MVP).
+Podrobný návrh všech etap je v [`navrh-implementace.md`](navrh-implementace.md). Tento dokument popisuje **implementovaný** stav (etapy 0–3 = MVP a etapa 4 – Git).
 
 ## Procesy
 
@@ -8,7 +8,8 @@ Podrobný návrh všech etap je v [`navrh-implementace.md`](navrh-implementace.m
 Windows Chrome/Edge ──HTTP/WS──► 127.0.0.1:4170  node server/dist/index.js  (Fastify + ws)
                                    │  REST /api/*, WS /ws/events, WS /ws/terminal/:id, statické UI
                                    ├─ node-pty ─► `tmux -L wsl-studio attach-session -t =wsls_<id>` (1 klient na okno)
-                                   └─ execFile ─► `tmux -L wsl-studio new-session | kill-session | list-sessions …`
+                                   ├─ execFile ─► `tmux -L wsl-studio new-session | kill-session | list-sessions …`
+                                   └─ spawn ─► `git …` (krátké procesy, bez shellu, vlastní skupina procesů kvůli timeoutu)
 
 tmux server (-L wsl-studio, samostatný démon) ─► session wsls_<id> ─► bash -l (cwd = kořen projektu)
                                                └► session wsls_<id> (kind=run, remain-on-exit) ─► $SHELL -lic 'exec "$0" "$@"' npm run dev -- …
@@ -43,6 +44,10 @@ Ve vývoji (`npm run dev`) servíruje UI Vite na `127.0.0.1:5173` a `/api` a `/w
 | `services/process-tree.ts` | čtení `/proc/<pid>/stat` (ppid, starttime, stav), strom potomků, ověření identity procesu (PID + starttime, ne zombie), signály jen na zadaný seznam |
 | `services/net-probe.ts` | test obsazenosti portu (TCP 127.0.0.1 a ::1), HTTP sonda na loopback, vyhodnocení `X-Frame-Options` a CSP `frame-ancestors` vůči originu IDE |
 | `services/run-manager.ts` | konfigurace a běhy úloh (`runs.json`), start/restart/stop/zavření, smyčka sledování (500 ms), ring buffer Výstupu (300/projekt), obnova po restartu backendu |
+| `services/output-log.ts` | panel Výstup: ring buffer 300 událostí na projekt (zdroje `run` a `git`), událost `output` |
+| `services/git.ts` | `runGit` (spawn, prostředí bez interaktivních dotazů, limit výstupu, timeout se zabitím skupiny), parser `status --porcelain=v2 -z`, převod chyb gitu na srozumitelné chyby API |
+| `services/git-service.ts` | repozitář vs. projekt (`rev-parse --show-prefix`), status, diff (blob z HEAD/indexu, soubor z disku), stage/unstage/commit/fetch/pull/push/switch, fronta mutací per repozitář, sledování `.git` (HEAD, index, refs) → `changed` |
+| `routes/git.ts` | `/api/projects/:id/git/{status,diff,branches}` (GET), `{stage,unstage,commit,fetch,pull,push,switch}` (POST) |
 | `routes/runs.ts` | `/api/projects/:id/scripts`, `run-configs`, `runs`, `output`, `preview-check`; `/api/runs`, `/api/runs/:id/stop`, `DELETE /api/runs/:id` |
 | `websocket/upgrade.ts` | autorizace WS handshaku před upgradem |
 | `websocket/events-hub.ts` | `/ws/events` se sekvenčními čísly (per klient), odběr projektů (`subscribe`/`unsubscribe`) |
@@ -69,6 +74,18 @@ Ve vývoji (`npm run dev`) servíruje UI Vite na `127.0.0.1:5173` a `/api` a `/w
 - Klient vloží `http://localhost:<previewPort><previewPath>` do iframe se `sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock"` (bez `allow-top-navigation`) a `referrerpolicy="no-referrer"`. `allow-same-origin` je potřeba kvůli storage/HMR aplikace. Izolaci od IDE zajišťuje odlišný origin (jiný port).
 - Před vložením se zavolá `GET /api/projects/:id/preview-check?port&path`: povolený je jen loopback a port z konfigurací/běhů projektu (jinak `403 PORT_NOT_ALLOWED`). Výsledek `{reachable, frameable, reason, status}` určí, zda náhled vloží stránku, nebo ukáže důvod a „Otevřít v nové kartě“.
 - Bridge (`postMessage`): IDE pošle `init` do přesného originu náhledu. Zprávy z iframe přijme jen při `event.origin === previewOrigin && event.source === iframe.contentWindow`, validuje je zod schématem `BridgeMessage` a omezuje na 20/s. Příkazy kamery posílá jen tehdy, když aplikace v `hello` ohlásila schopnost `camera`.
+
+## Git
+
+1. **Repozitář:** při každém dotazu `git rev-parse --show-toplevel --show-prefix --absolute-git-dir --git-common-dir` z kořene projektu. Projekt může být podadresář repozitáře – cesty od klienta jsou vždy relativní k projektu a server k nim přidá prefix; položky statusu mimo projekt se klientovi posílají jen jako počty (`outside.staged/other`).
+2. **Status:** `git status --porcelain=v2 --branch -z --untracked-files=all` s `GIT_OPTIONAL_LOCKS=0` (nezapisuje index). Nad 8 MB výstupu se opakuje s `--untracked-files=normal` (nesledované adresáře jako jedna položka). Seznamy max. 5000 položek (`truncated`). Probíhající operace se pozná podle souborů v gitDir (`MERGE_HEAD`, `rebase-merge`…).
+3. **Diff** vrací dva texty pro Monaco DiffEditor (ne patch): blob přes `git cat-file blob HEAD:<cesta>` / `:<cesta>` (index), pracovní soubor přes path guard (symlink jako text cíle). Binární (NUL v prvních 8 KB) a > 2 MB se jen označí.
+4. **Mutace** (add, restore --staged / rm --cached bez HEAD, commit, fetch, pull --ff-only, push [-u], switch [-c]) jsou serializované per gitDir. Cesty jdou přes `--pathspec-from-file=- --pathspec-file-nul` (žádný limit délky příkazu, žádná interpretace), zpráva commitu přes stdin. Po každé mutaci (i neúspěšné) se pošle `git-changed`; chyby a výsledky síťových operací jdou do Výstupu.
+5. **Prostředí gitu:** sanitizované prostředí backendu bez `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_ASKPASS`, `SSH_ASKPASS`, `VSCODE_GIT_*`; navíc `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `GIT_EDITOR=:`, `GIT_MERGE_AUTOEDIT=no`, `GIT_LITERAL_PATHSPECS=1`, `LC_ALL=C.UTF-8` (anglické hlášky kvůli rozpoznání chyb) a u síťových operací `GIT_SSH_COMMAND="<původní nebo ssh> -o BatchMode=yes"`. Stdin je zavřený, takže git se nemůže na nic ptát. Timeout 30 s, síť 120 s, commit 5 min (hooky); po timeoutu SIGTERM a SIGKILL celé skupině procesů.
+6. **Chyby:** přihlášení → `403 GIT_AUTH_REQUIRED` (ne 401, to by klienta odhlásilo), `index.lock` → `GIT_LOCKED`, chybějící identita → `GIT_IDENTITY_MISSING`, nic k commitu → `NOTHING_TO_COMMIT`, bez upstreamu → `GIT_NO_UPSTREAM`, odmítnutý push / rozejité větve / změny přepsané merge nebo checkoutem → `GIT_FAILED` s vysvětlením. Text gitu je v `details.output`.
+7. **Sledování:** při `subscribe` projektu se (ref-count, zavření 30 s po posledním odběru) spustí chokidar nad gitDir (jen přímé soubory: HEAD, index, MERGE_HEAD, packed-refs…; bez `objects`, `logs`, `*.lock`) a `refs/` (u worktree v common dir). Změny se sdruží (300 ms) do `git-changed`. Vznikne-li repozitář až později (`git init`), sledování se spustí při nejbližším dotazu na status.
+8. **Klient** si status načte po `subscribed`/`fs-resync`, 150 ms po `git-changed`, 500 ms po `fs` dávce, při `focus` okna a po každé operaci (souběžné požadavky se sloučí).
+9. **Přihlášení:** při `GIT_AUTH_REQUIRED` klient nabídne nový terminál s `prefill` (např. `git push`). Server příkaz jen vepíše (`tmux send-keys -l`, až se ustálí obsah panelu s promptem), Enter dá uživatel. `prefill` nesmí obsahovat řídicí znaky ani začínat `-`.
 
 ## Terminálový tok
 
@@ -113,6 +130,9 @@ Close kódy: `4404` relace neexistuje, `4410` relace skončila, `4429` příliš
 - `client/src/features/run/RunView.tsx`: tlačítko ▶ s nabídkou v horní liště, pohled Úlohy/Konfigurace/Skripty, dialog konfigurace.
 - `client/src/features/preview/PreviewPanel.tsx`: výběr úlohy, viewporty, stavy náhledu (neběží / čeká na port / nedostupné / nelze vložit), iframe, bridge, statistiky a ovládání kamery.
 - `client/src/features/output/OutputPanel.tsx`: panel Výstup.
+- `client/src/features/git/git-store.tsx`: status per projekt, plánování obnovy, dekorace Exploreru (`gitDecorations`), počet změn, rozepsaná zpráva commitu, porovnání (pseudo-záložka per projekt), operace s potvrzeními a dialogem pro přihlášení v terminálu.
+- `client/src/features/git/GitView.tsx`: panel Git (postranní i spodní záložka `wide`), výběr větve, sekce Konflikty / Připravené / Změny / Nesledované.
+- `client/src/features/git/GitDiffPane.tsx`: záložka a Monaco DiffEditor (jen ke čtení) s akcemi stage/unstage/otevřít.
 
 ## Testy
 
@@ -122,4 +142,6 @@ Close kódy: `4404` relace neexistuje, `4410` relace skončila, `4429` příliš
 - `tests/integration/files.test.ts`: souborové API, 409 konflikt, traversal, CRUD s potvrzením, hlavičky `raw`, hledání bez `node_modules`, meta projektu, cwd terminálu, watcher přes WS (`subscribed`, `seq` bez děr, `fs-resync` nad 500 změn, odhlášení).
 - `tests/unit/runs.test.ts`: parsování `/proc`, strom procesů (signál jen potomkům, recyklované PID), detekce URL, příkaz úlohy, skripty a správce balíčků, `X-Frame-Options`/`frame-ancestors`, schémata konfigurace a bridge.
 - `tests/integration/runs.test.ts`: reálný tmux a Node server ve fixture projektu: start → ready, detekce URL, log, `preview-check`, Stop s eskalací SIGTERM/SIGKILL jen na strom (vnuci, procesy mimo strom přežijí), `failed` s kódem, obsazený port, port IDE, `X-Frame-Options: DENY`, restart backendu, ukončení relace úlohy.
-- `tests/e2e`: produkční build v headless Chromiu. `studio.spec.ts` pokrývá přihlášení, přidání projektu, terminál, reload, restart backendu, dva terminály, layout a útok z jiného localhost originu. `files.spec.ts` pokrývá Explorer, editaci a Ctrl+S, obnovu záložek, externí změnu, konflikt s diffem a přepsáním, CRUD v Exploreru, obrázek, Ctrl+P, Problémy a CSP s Monaco workery. `run.spec.ts` pokrývá spuštění Vite projektu z UI, „Použít pro náhled“, náhled, bridge, pokusy iframe o přístup k DOM, API a WS IDE, HMR po Ctrl+S v Monacu a Stop s uvolněním portu. `three.spec.ts` spustí `examples/three-terrain` (pokud má nainstalované závislosti) a ověří skutečné statistiky z `renderer.info` a ovládání kamery.
+- `tests/unit/git.test.ts`: parser porcelain v2 (přejmenování, konflikty, submodul, mezery, čeština), rozpoznání chyb gitu, prostředí gitu, schémata větve, zprávy a `prefill`.
+- `tests/integration/git.test.ts`: reálný git v dočasných repozitářích s izolovanou globální konfigurací: status a diff všech režimů s názvy `a b.ts`, `-dash.ts`, `čeština.ts`, `x*.ts`; stage/unstage (doslovné cesty, smazání, přejmenování, repo bez commitu); odmítnutí cest mimo projekt a `.git`; commit (prázdná zpráva, `#` řádky, nic k commitu); větve (neplatné názvy, změny, které by se přepsaly); push/fetch/pull s lokálním bare remote včetně `-u`, rozejitých větví a bez force; HTTP remote s 401 → `GIT_AUTH_REQUIRED`; projekt jako podadresář repa; merge konflikt; `git-changed` po `git add` zvenku; terminál s `prefill` (vepíše, nespustí).
+- `tests/e2e`: produkční build v headless Chromiu. `studio.spec.ts` pokrývá přihlášení, přidání projektu, terminál, reload, restart backendu, dva terminály, layout a útok z jiného localhost originu. `files.spec.ts` pokrývá Explorer, editaci a Ctrl+S, obnovu záložek, externí změnu, konflikt s diffem a přepsáním, CRUD v Exploreru, obrázek, Ctrl+P, Problémy a CSP s Monaco workery. `run.spec.ts` pokrývá spuštění Vite projektu z UI, „Použít pro náhled“, náhled, bridge, pokusy iframe o přístup k DOM, API a WS IDE, HMR po Ctrl+S v Monacu a Stop s uvolněním portu. `git.spec.ts` pokrývá dekorace Exploreru a počet v railu po externích změnách, DiffEditor, stage/unstage zaškrtnutím, commit Ctrl+Enter, novou větev, push s nastavením upstreamu, dialog „Vyžaduje přihlášení“ → terminál s předvyplněným `git fetch` a obnovu stavu po uložení v Monacu. `three.spec.ts` spustí `examples/three-terrain` (pokud má nainstalované závislosti) a ověří skutečné statistiky z `renderer.info` a ovládání kamery.

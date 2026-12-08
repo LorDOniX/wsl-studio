@@ -257,7 +257,7 @@ export class TerminalManager extends EventEmitter {
 
   async createShell(
     projectId: string,
-    opts: { name?: string; cols?: number; rows?: number; cwd?: string },
+    opts: { name?: string; cols?: number; rows?: number; cwd?: string; prefill?: string },
   ): Promise<TerminalSessionInfo> {
     this.requireTmux();
     const root = await this.projects.resolveRoot(projectId);
@@ -271,7 +271,7 @@ export class TerminalManager extends EventEmitter {
     const shellName = basename(this.opts.shell);
     const count = [...this.sessions.values()].filter((s) => s.rec.projectId === projectId && s.rec.kind === 'shell').length;
     const name = opts.name ?? `${shellName.charAt(0).toUpperCase()}${shellName.slice(1)}${count ? ` ${count + 1}` : ''}`;
-    return this.createSession(projectId, {
+    const info = await this.createSession(projectId, {
       kind: 'shell',
       name,
       cwd,
@@ -280,6 +280,27 @@ export class TerminalManager extends EventEmitter {
       command: [this.opts.shell, '-l'],
       remainOnExit: false,
     });
+    if (opts.prefill) void this.prefillWhenReady(info.tmuxName, opts.prefill);
+    return info;
+  }
+
+  /**
+   * Vepíše text do příkazového řádku, až shell vykreslí prompt (obsah panelu se přestane měnit),
+   * aby se nezobrazil dvakrát. Enter neposílá – příkaz potvrdí uživatel.
+   */
+  private async prefillWhenReady(tmuxName: string, text: string): Promise<void> {
+    let last = '';
+    let stable = 0;
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      const screen = await this.tmux.capturePlain(tmuxName, 50).catch(() => null);
+      if (screen === null) return;
+      if (screen.trim() && screen === last) {
+        if (++stable >= 2) break;
+      } else stable = 0;
+      last = screen;
+    }
+    await this.tmux.sendLiteral(tmuxName, text).catch((err) => log.warn('terminal', `Předvyplnění příkazu selhalo: ${(err as Error).message}`));
   }
 
   /**

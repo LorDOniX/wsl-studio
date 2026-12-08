@@ -5,7 +5,6 @@ import { z } from 'zod';
 import {
   RUN_DEFAULTS,
   type CreateRunConfigRequest,
-  type OutputEntry,
   type OutputLevel,
   type RunConfig,
   type RunInfo,
@@ -19,6 +18,7 @@ import type { Tmux } from './tmux.js';
 import { isPortListening, httpProbe } from './net-probe.js';
 import { anyAlive, processTree, signalProcesses, type ProcInfo } from './process-tree.js';
 import { detectUrl, readProjectScripts, runCommand } from './scripts.js';
+import type { OutputLog } from './output-log.js';
 
 /* ---------------- persistence ---------------- */
 
@@ -66,7 +66,6 @@ const RunsFile = z.object({
 const TICK_MS = 500;
 const STOP_GRACE_MS = 5000;
 const DETECT_WINDOW_MS = 120_000;
-const OUTPUT_PER_PROJECT = 300;
 const ACTIVE = new Set<RunRecord['state']>(['starting', 'running', 'stopping']);
 
 const SIGNAL_NAMES = new Map<number, string>(Object.entries(osConstants.signals).map(([name, num]) => [num, name]));
@@ -77,6 +76,7 @@ export interface RunManagerOptions {
   shell: string;
   /** porty IDE (backend, dev Vite) – nesmí být portem náhledu */
   reservedPorts: number[];
+  output: OutputLog;
 }
 
 /**
@@ -92,8 +92,6 @@ export class RunManager extends EventEmitter {
   private escalating = new Set<string>();
   /** od kdy se čeká na připravenost (start úlohy, nebo změna portu náhledu za běhu) */
   private readySince = new Map<string, number>();
-  private output = new Map<string, OutputEntry[]>();
-  private outSeq = 0;
   private readonly file: string;
   private persistChain: Promise<void> = Promise.resolve();
   private closed = false;
@@ -196,7 +194,7 @@ export class RunManager extends EventEmitter {
         changed = true;
       }
     }
-    this.output.delete(projectId);
+    this.opts.output.forget(projectId);
     if (changed) this.persist();
   }
 
@@ -220,9 +218,6 @@ export class RunManager extends EventEmitter {
     return r;
   }
 
-  outputOf(projectId: string): OutputEntry[] {
-    return this.output.get(projectId) ?? [];
-  }
 
   /** Porty, na které smí projekt mířit náhledem (konfigurace + detekované adresy jeho úloh). */
   previewPortsOf(projectId: string): Set<number> {
@@ -549,12 +544,7 @@ export class RunManager extends EventEmitter {
   /* ---------------- pomocné ---------------- */
 
   private out(projectId: string, level: OutputLevel, message: string, runId?: string): void {
-    const entry: OutputEntry = { seq: ++this.outSeq, ts: new Date().toISOString(), projectId, level, source: 'run', message, runId };
-    const list = this.output.get(projectId) ?? [];
-    list.push(entry);
-    if (list.length > OUTPUT_PER_PROJECT) list.splice(0, list.length - OUTPUT_PER_PROJECT);
-    this.output.set(projectId, list);
-    this.emit('output', entry);
+    this.opts.output.add(projectId, level, 'run', message, runId);
   }
 
   private emitRun(r: RunRecord): void {

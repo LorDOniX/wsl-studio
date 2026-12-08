@@ -27,6 +27,9 @@ import { SearchService } from './services/search-service.js';
 import { WatcherService } from './services/watcher-service.js';
 import { RunManager } from './services/run-manager.js';
 import { registerRunRoutes } from './routes/runs.js';
+import { OutputLog } from './services/output-log.js';
+import { GitService } from './services/git-service.js';
+import { registerGitRoutes } from './routes/git.js';
 
 export const SERVER_VERSION = '0.1.0';
 
@@ -49,6 +52,8 @@ export interface AppContext {
   search: SearchService;
   watcher: WatcherService;
   runs: RunManager;
+  output: OutputLog;
+  git: GitService;
 }
 
 export interface App {
@@ -85,9 +90,12 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   const ignore = new IgnoreRules(config.file.files.hide, config.file.files.exclude);
   const search = new SearchService(ignore);
   const watcher = new WatcherService(ignore);
+  const output = new OutputLog();
+  const git = new GitService(projects, output);
   // Watcher běží jen pro projekty, které nějaké okno odebírá (ref-count).
   const events = new EventsHub({
     onSubscribe: (projectId, reply) => {
+      git.acquire(projectId);
       void projects
         .resolveRoot(projectId)
         .then((root) => watcher.acquire(projectId, root))
@@ -100,7 +108,10 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
           reply({ type: 'subscribed', projectId, watching: false });
         });
     },
-    onUnsubscribe: (projectId) => watcher.release(projectId),
+    onUnsubscribe: (projectId) => {
+      watcher.release(projectId);
+      git.release(projectId);
+    },
   });
   watcher.on('changes', (projectId: string, changes) => {
     events.broadcastProject(projectId, { type: 'fs', projectId, changes });
@@ -117,8 +128,9 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
     stateDir: config.stateDir,
     shell: config.shell,
     reservedPorts: [...new Set([config.port, ...config.publicPorts])],
+    output,
   });
-  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher, runs };
+  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher, runs, output, git };
 
   terminals.on('session', (session) => events.broadcast({ type: 'session', session }));
   terminals.on('removed', ({ sessionId, projectId }) => events.broadcast({ type: 'session-removed', sessionId, projectId }));
@@ -126,7 +138,8 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   runs.on('run', (run) => events.broadcast({ type: 'run', run }));
   runs.on('removed', ({ runId, projectId }) => events.broadcast({ type: 'run-removed', runId, projectId }));
   runs.on('configs', (projectId: string, configs) => events.broadcastProject(projectId, { type: 'run-configs', projectId, configs }));
-  runs.on('output', (entry) => events.broadcastProject(entry.projectId, { type: 'output', entry }));
+  output.on('output', (entry) => events.broadcastProject(entry.projectId, { type: 'output', entry }));
+  git.on('changed', (projectId: string) => events.broadcastProject(projectId, { type: 'git-changed', projectId }));
   await runs.init();
 
   const fastify = Fastify({
@@ -216,6 +229,7 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   registerTerminalRoutes(fastify, ctx);
   registerFileRoutes(fastify, ctx);
   registerRunRoutes(fastify, ctx);
+  registerGitRoutes(fastify, ctx);
 
   const staticDir = config.staticDir;
   if (staticDir && existsSync(join(staticDir, 'index.html'))) {
@@ -250,6 +264,7 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
       runs.close();
       await runs.flush();
       await watcher.closeAll();
+      await git.closeAll();
       await terminals.shutdown();
       await fastify.close();
     },

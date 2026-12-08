@@ -40,6 +40,8 @@ import { RunControls, RunView } from '../features/run/RunView';
 import { PreviewPanel } from '../features/preview/PreviewPanel';
 import { OutputPanel } from '../features/output/OutputPanel';
 import { projectOutput } from '../features/run/run-store';
+import { GitView } from '../features/git/GitView';
+import { gitChangeCount } from '../features/git/git-store';
 
 export function App() {
   useEffect(() => {
@@ -193,7 +195,7 @@ function TopBar() {
 const RAIL: { id: Layout['activeView']; label: string; icon: typeof Files; ready: boolean; stage?: string }[] = [
   { id: 'explorer', label: 'Průzkumník', icon: Files, ready: true },
   { id: 'search', label: 'Hledání (Ctrl+P)', icon: Search, ready: true },
-  { id: 'git', label: 'Git', icon: GitBranch, ready: false, stage: 'etapa 4' },
+  { id: 'git', label: 'Git', icon: GitBranch, ready: true },
   { id: 'run', label: 'Spouštění a úlohy', icon: Play, ready: true },
   { id: 'agents', label: 'AI agenti', icon: Bot, ready: false, stage: 'etapa 5' },
 ];
@@ -218,6 +220,11 @@ function ActivityRail() {
             }}
           >
             <Icon size={22} />
+            {item.id === 'git' && gitChangeCount.value > 0 && (
+              <span class="rail-badge" aria-label={`${gitChangeCount.value} změněných souborů`}>
+                {gitChangeCount.value > 999 ? '999+' : gitChangeCount.value}
+              </span>
+            )}
           </button>
         );
       })}
@@ -227,7 +234,9 @@ function ActivityRail() {
 
 function SideBar() {
   const view = layout.value.activeView;
-  return <aside class="sidebar">{view === 'search' ? <SearchView /> : view === 'run' ? <RunView /> : <Explorer />}</aside>;
+  return (
+    <aside class="sidebar">{view === 'search' ? <SearchView /> : view === 'run' ? <RunView /> : view === 'git' ? <GitView /> : <Explorer />}</aside>
+  );
 }
 
 function MainArea() {
@@ -280,7 +289,7 @@ function TopRow() {
 
 const BOTTOM_TABS: { id: Layout['bottomTab'] | 'debug'; label: string; ready: boolean; note?: string }[] = [
   { id: 'terminal', label: 'Terminál', ready: true },
-  { id: 'git', label: 'Git', ready: false, note: 'etapa 4' },
+  { id: 'git', label: 'Git', ready: true },
   { id: 'problems', label: 'Problémy', ready: true },
   { id: 'output', label: 'Výstup', ready: true },
   { id: 'debug', label: 'Ladění', ready: false, note: 'debugger (DAP) je plánován až po v1' },
@@ -314,6 +323,7 @@ function BottomPanel() {
             }}
           >
             {t.label}
+            {t.id === 'git' && gitChangeCount.value > 0 && <span class="count-badge info">{gitChangeCount.value}</span>}
             {t.id === 'problems' && problemCount > 0 && <span class="count-badge">{problemCount}</span>}
             {t.id === 'output' && outputWarnings > 0 && <span class="count-badge warn">{outputWarnings}</span>}
           </button>
@@ -326,6 +336,7 @@ function BottomPanel() {
         <div class="panel-page" style={{ display: l.bottomTab === 'terminal' ? 'flex' : 'none' }}>
           <TerminalPanel />
         </div>
+        {l.bottomTab === 'git' && <GitView wide />}
         {l.bottomTab === 'problems' && <ProblemsPanel />}
         {l.bottomTab === 'output' && <OutputPanel />}
       </div>
