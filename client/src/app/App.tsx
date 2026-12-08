@@ -260,7 +260,19 @@ function SideBar() {
   const view = layout.value.activeView;
   return (
     <aside class="sidebar">
-      {view === 'search' ? <SearchView /> : view === 'run' ? <RunView /> : view === 'git' ? <GitView /> : view === 'agents' ? <AgentsView /> : view === 'docker' ? <DockerView /> : <Explorer />}
+      {view === 'search' ? (
+        <SearchView />
+      ) : view === 'run' ? (
+        <RunView />
+      ) : view === 'git' ? (
+        <GitView />
+      ) : view === 'agents' ? (
+        <AgentsView />
+      ) : view === 'docker' ? (
+        <DockerView />
+      ) : (
+        <Explorer />
+      )}
     </aside>
   );
 }

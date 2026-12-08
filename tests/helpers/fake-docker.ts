@@ -1,4 +1,4 @@
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /**
@@ -81,16 +81,17 @@ export async function createFakeDocker(dir: string): Promise<FakeDocker> {
   const command = join(dir, 'docker');
   await writeFile(command, SCRIPT);
   await chmod(command, 0o755);
-  let cur: { mode: string; containers: FakeContainer[] } = { mode: 'ok', containers: [] };
+  const file = join(dir, 'state.json');
+  await writeFile(file, JSON.stringify({ mode: 'ok', containers: [] }));
   const fake: FakeDocker = {
     command,
     dir,
     async set(state) {
-      cur = { mode: state.mode ?? cur.mode, containers: state.containers ?? cur.containers };
-      await writeFile(join(dir, 'state.json'), JSON.stringify(cur));
+      // vychází z aktuálního souboru – `stop` v něm mezitím mohl kontejner odebrat
+      const cur = JSON.parse(await readFile(file, 'utf8')) as { mode: string; containers: FakeContainer[] };
+      await writeFile(file, JSON.stringify({ mode: state.mode ?? cur.mode, containers: state.containers ?? cur.containers }));
     },
   };
-  await fake.set({});
   return fake;
 }
 

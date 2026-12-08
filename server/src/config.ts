@@ -8,7 +8,20 @@ import { log } from './log.js';
 export const CONFIG_SCHEMA_VERSION = 1;
 
 export const DEFAULT_HIDE = ['.git', '.DS_Store', 'Thumbs.db'];
-export const DEFAULT_EXCLUDE = ['node_modules', 'dist', 'build', 'coverage', '.cache', '.next', '.nuxt', '.turbo', '.vite', '.parcel-cache', '__pycache__', '.venv'];
+export const DEFAULT_EXCLUDE = [
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  '.cache',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.vite',
+  '.parcel-cache',
+  '__pycache__',
+  '.venv',
+];
 
 /** Výchozí profily: Esc přeruší práci agenta (Ctrl+C by oba CLI ukončil). */
 export const DEFAULT_AGENT_PROFILES = [
@@ -27,7 +40,12 @@ export const ConfigFileSchema = z.object({
   files: z
     .object({
       /** Max. velikost textového souboru otevíraného v editoru (bajty). */
-      maxTextBytes: z.number().int().min(1024).max(50 * 1024 * 1024).default(5 * 1024 * 1024),
+      maxTextBytes: z
+        .number()
+        .int()
+        .min(1024)
+        .max(50 * 1024 * 1024)
+        .default(5 * 1024 * 1024),
       /** Vzory skryté v Exploreru i hledání (název nebo relativní glob). */
       hide: z.array(z.string().min(1).max(200)).max(200).default(DEFAULT_HIDE),
       /** Vzory zobrazené šedě, nesledované watcherem a vynechané z hledání. */
@@ -48,7 +66,15 @@ export const ConfigFileSchema = z.object({
           .min(1)
           .max(500)
           .refine((c) => !/[\u0000-\u001f]/.test(c) && !c.startsWith('-'), 'Neplatný příkaz.'),
-        args: z.array(z.string().max(1000).refine((a) => !a.includes('\0'))).max(50).default([]),
+        args: z
+          .array(
+            z
+              .string()
+              .max(1000)
+              .refine((a) => !a.includes('\0')),
+          )
+          .max(50)
+          .default([]),
         versionArgs: z.array(z.string().max(100)).max(5).default(['--version']),
         interruptKeys: z.array(AgentInterruptKey).min(1).max(5).default(['Escape']),
       }),

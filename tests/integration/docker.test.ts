@@ -38,8 +38,16 @@ describe('docker – parsování výstupu CLI', () => {
 
   it('chyby CLI → stav panelu', () => {
     expect(classifyDockerError({ stderr: '', missing: true, timedOut: false }).state).toBe('missing');
-    expect(classifyDockerError({ stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.', missing: false, timedOut: false }).state).toBe('down');
-    expect(classifyDockerError({ stderr: 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock', missing: false, timedOut: false }).state).toBe('permission');
+    expect(classifyDockerError({ stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.', missing: false, timedOut: false }).state).toBe(
+      'down',
+    );
+    expect(
+      classifyDockerError({
+        stderr: 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock',
+        missing: false,
+        timedOut: false,
+      }).state,
+    ).toBe('permission');
     expect(classifyDockerError({ stderr: "The command 'docker' could not be found in this WSL 2 distro.", missing: false, timedOut: false })).toMatchObject({
       state: 'missing',
       message: expect.stringContaining('WSL integration'),
@@ -64,7 +72,16 @@ describe('docker – parsování výstupu CLI', () => {
       },
       State: { Status: 'running', Running: true, StartedAt: '2026-12-08T09:00:00Z', FinishedAt: '0001-01-01T00:00:00Z', ExitCode: 0 },
       HostConfig: { AutoRemove: true, RestartPolicy: { Name: 'no' } },
-      NetworkSettings: { Ports: { '80/tcp': [{ HostIp: '0.0.0.0', HostPort: '8080' }, { HostIp: '::', HostPort: '8080' }], '443/tcp': null }, Networks: {} },
+      NetworkSettings: {
+        Ports: {
+          '80/tcp': [
+            { HostIp: '0.0.0.0', HostPort: '8080' },
+            { HostIp: '::', HostPort: '8080' },
+          ],
+          '443/tcp': null,
+        },
+        Networks: {},
+      },
       Mounts: [{ Type: 'bind', Source: '/run/desktop/mnt/host/wsl/xyz', Destination: '/secrets', RW: false }],
     });
     expect(d.envNames).toEqual(['API_TOKEN', 'PATH']);
@@ -89,9 +106,21 @@ describe('docker – API s falešným CLI', () => {
     fake = await createFakeDocker(dir);
     await fake.set({
       containers: [
-        { id: hexId(1), name: 'shop-web-1', image: 'nginx:1', ports: '0.0.0.0:8080->80/tcp, [::]:8080->80/tcp', labels: { 'com.docker.compose.project': 'shop', 'com.docker.compose.service': 'web' } },
+        {
+          id: hexId(1),
+          name: 'shop-web-1',
+          image: 'nginx:1',
+          ports: '0.0.0.0:8080->80/tcp, [::]:8080->80/tcp',
+          labels: { 'com.docker.compose.project': 'shop', 'com.docker.compose.service': 'web' },
+        },
         { id: hexId(2), name: 'samostatny', image: 'redis:7' },
-        { id: hexId(3), name: 'shop-db-1', image: 'postgres:17', ports: '5432/tcp', labels: { 'com.docker.compose.project': 'shop', 'com.docker.compose.service': 'db' } },
+        {
+          id: hexId(3),
+          name: 'shop-db-1',
+          image: 'postgres:17',
+          ports: '5432/tcp',
+          labels: { 'com.docker.compose.project': 'shop', 'com.docker.compose.service': 'db' },
+        },
       ],
     });
     env = await startTestServer({ config: { docker: { command: fake.command } } });
@@ -116,7 +145,10 @@ describe('docker – API s falešným CLI', () => {
     expect((await api(env, 'GET', '/api/docker/containers/a%20b')).status).toBe(400);
     const s = await api(env, 'POST', `/api/docker/containers/${hexId(1)}/stop`, { confirm: true });
     expect(s.status).toBe(200);
-    const calls = (await readFile(join(dir, 'calls.log'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+    const calls = (await readFile(join(dir, 'calls.log'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
     expect(calls.filter((c: string[]) => c[0] === 'stop')).toEqual([['stop', '--time', '10', '--', hexId(1)]]);
     const o = await api(env, 'GET', '/api/docker');
     expect(o.body.containers.map((c: any) => c.name)).toEqual(['shop-db-1', 'samostatny']);
@@ -127,7 +159,11 @@ describe('docker – API s falešným CLI', () => {
 
   it('démon neběží / bez práv → srozumitelný stav', async () => {
     await fake.set({ mode: 'down' });
-    expect((await api(env, 'GET', '/api/docker?refresh=1')).body).toMatchObject({ state: 'down', containers: [], message: expect.stringContaining('Docker neběží') });
+    expect((await api(env, 'GET', '/api/docker?refresh=1')).body).toMatchObject({
+      state: 'down',
+      containers: [],
+      message: expect.stringContaining('Docker neběží'),
+    });
     await fake.set({ mode: 'permission' });
     expect((await api(env, 'GET', '/api/docker?refresh=1')).body).toMatchObject({ state: 'permission', message: expect.stringContaining('skupiny docker') });
     await fake.set({ mode: 'ok' });

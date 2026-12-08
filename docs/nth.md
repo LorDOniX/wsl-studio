@@ -31,3 +31,7 @@ Návrh:
 - **Pauza agenta** – Claude Code ani Codex nemají podporovaný mechanismus pauzy; SIGSTOP by zmrazil TUI i rozpracovaná síťová spojení (timeouty API). Zadání připouští pause/resume jen „při podporovaném a bezpečně definovaném mechanismu“. Dostupné je *Přerušit* (Esc) a *Odpojit*.
 - **Přiřazení změn konkrétnímu agentovi** – bez strukturovaných událostí z CLI by šlo o odhad; zadání vymyšlenou atribuci zakazuje. Pro jednoznačné oddělení změn lze agenta spustit v projektu nad vlastním `git worktree`.
 - **Force push** – neimplementuje se (ani `--force-with-lease`); patří do terminálu.
+
+## Známé problémy
+
+- **Úloha občas skončí s „ukončeno s kódem ?“** (zjištěno 2026-12-08): tmux 3.4 u některých krátkých procesů označí panel za mrtvý (`pane_dead=1`), ale `pane_dead_status` už nikdy nedoplní. Reprodukováno i mimo IDE (`tmux new-session … bash -c 'exec "$0" "$@"' npm run fail ; set remain-on-exit on` → zhruba 25–40 % běhů bez kódu; přímé `npm run fail` nebo `bash -lic … node` 0/12). Stav `failed` je správně, chybí jen číslo kódu. Kvůli tomu je nestabilní test `integration/runs.test.ts` „nenulový kód → failed“. Možná oprava: spouštět příkaz úlohy přes obal, který kód sám zapíše (např. `@wsls_exit` přes `tmux set-option -p`), a `pane_dead_status` brát jen jako zálohu.

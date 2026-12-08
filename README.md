@@ -19,7 +19,7 @@ Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeč
 | 5 – Agenti | profily Claude Code / Codex z konfigurace, detekce CLI, agent v samostatné tmux relaci, přerušení (Esc), znovu spustit, ukončení, změny v projektu bez atribuce | **hotovo** (ověřeno s testovacím CLI; skutečné Claude Code a Codex ověřit ručně) |
 | 6 – Stabilizace | hledání v obsahu (rg), Problémy z `tsc --noEmit`, Výstup s logem backendu a filtry, redakce tajemství, zátěžové testy, test přepínání projektů | **hotovo** (= v1) |
 
-Po v1 doplněno: **zahodit změny** (nesledované do koše IDE), **stash**, **srovnat s remote** (`reset --hard` na upstream s náhledem a zálohou), **nahrazování** v souboru i v projektu, kontrola typů jako **`tsc -b`** pro composite projekty a **typy z node_modules** + volby z tsconfigu v Monacu. Odložené funkce (debugger, LSP) a vědomě vynechané (pauza agenta, atribuce změn, force push) popisuje [docs/nth.md](docs/nth.md).
+Po v1 doplněno: **zahodit změny** (nesledované do koše IDE), **stash**, **srovnat s remote** (`reset --hard` na upstream s náhledem a zálohou), **nahrazování** v souboru i v projektu, kontrola typů jako **`tsc -b`** pro composite projekty a **typy z node_modules** + volby z tsconfigu v Monacu a panel **Docker** (běžící kontejnery, detail, zastavení). Odložené funkce (debugger, LSP) a vědomě vynechané (pauza agenta, atribuce změn, force push) popisuje [docs/nth.md](docs/nth.md).
 
 Etapy 0–3 tvoří MVP, etapy 0–6 verzi v1. Záložka **Ladění** je podle mockupu vidět, ale je neaktivní – debugger (DAP) patří až za v1 a tooltip to uvádí.
 
@@ -91,6 +91,7 @@ Ctrl+C na `npm start` / `npm run dev` ukončí jen backend. Terminálové relace
     { "id": "claude", "label": "Claude Code", "command": "claude", "args": [], "versionArgs": ["--version"], "interruptKeys": ["Escape"] },
     { "id": "codex", "label": "Codex", "command": "codex", "args": [], "versionArgs": ["--version"], "interruptKeys": ["Escape"] }
   ],
+  "docker": { "command": "docker" },
   "limits": { "maxSessionsPerProject": 20, "maxSessionsTotal": 60, "maxClientsPerSession": 4 }
 }
 ```
@@ -101,6 +102,7 @@ Ctrl+C na `npm start` / `npm run dev` ukončí jen backend. Terminálové relace
 - `files.exclude` – položky, které Explorer zobrazí (zašedle), ale nesleduje je watcher a nehledá v nich Ctrl+P. Vzor bez `/` (např. `dist`) platí pro název kdekoli ve stromu, vzor s `/` (např. `packages/x/out`) pro cestu od kořene projektu. Syntaxe glob (picomatch).
 - `files.maxTextBytes` – větší soubory se v editoru neotevřou (zobrazí se jen informace).
 - `agentProfiles` – jediný zdroj profilů AI agentů (přes UI ani API je nejde přidat ani změnit). `command` je název příkazu nebo absolutní cesta (hledá se v login shellu), `args` pevné argumenty (např. `["--model", "…"]`), `versionArgs` argumenty pro kontrolu dostupnosti, `interruptKeys` klávesy tlačítka *Přerušit* (`Escape`, `Enter`, `Tab`, `C-<písmeno>`, `F1`–`F12`). Chybí-li klíč v souboru (starší konfigurace), použijí se výchozí profily výše.
+- `docker.command` – příkaz Docker CLI pro panel Docker (název v `PATH` backendu nebo absolutní cesta, bez shellu). Chybí-li klíč, použije se `docker`.
 - Po změně konfigurace restartuj backend.
 
 Stav (`~/.local/state/wsl-studio/`, adresář `0700`, soubory `0600`) obsahuje `projects.json`, `sessions.json`, `runs.json` (konfigurace a běhy úloh), `auth.json` (jen SHA-256 hashe session), `bootstrap.json`, `bootstrap-url` a vygenerovaný `tmux.conf`.
@@ -169,6 +171,15 @@ Panel **AI agenti** (ikona robota v levé liště; zelené číslo = počet bě�
 - **Stavy** jsou jen skutečné stavy relace a procesu (připojeno/odpojeno, běží/skončil s kódem, poslední aktivita výstupu). Stavy jako „přemýšlí“ nebo „čeká na schválení“ IDE neodvozuje.
 - **Změny v projektu:** panel ukazuje počet necommitnutých změn z Gitu (odkaz do panelu Git) a soubory změněné od otevření okna (watcher). Změny se **nepřiřazují** konkrétnímu agentovi, protože IDE nemá spolehlivý údaj, kdo soubor změnil. Běží-li v projektu víc agentů, panel upozorní, že sdílejí pracovní strom a mohou si přepisovat změny (pro izolaci použij vlastní `git worktree` a projekt v něm).
 - Události agentů (spuštění, konec s kódem, ukončení) jsou ve spodní záložce **Výstup**.
+
+## Docker
+
+Panel **Docker** (ikona velryby v levé liště pod AI agenty) ukazuje stav Dockeru a běžící kontejnery. Pracuje s `docker` CLI ve WSL (Docker Desktop s WSL integration i Docker Engine nainstalovaný přímo ve WSL); s projekty nesouvisí.
+
+- **Stav démona** nahoře: „Běží · Docker Desktop 4.x · engine 29.x“, případně srozumitelný důvod, proč Docker není k dispozici (CLI chybí / není zapnutá WSL integration, démon neběží, chybí práva k socketu). Kontroluje se každých 5 s, jen když je panel otevřený a okno viditelné; ⟳ obnoví hned.
+- **Seznam** běžících kontejnerů (`docker ps`) seskupený podle compose projektu: název, publikované porty (odkaz `http://localhost:PORT/` do nové karty, max. 3, zbytek jako „+N“) nebo image, když kontejner žádný port nepublikuje.
+- **Detail** (klik na řádek) ve stejném panelu: stav a zdraví, image, ID, kdy vznikl a běží, příkaz, adresář, uživatel, restart policy, porty, compose projekt/služba/soubory, Dev Container, sítě a IP, připojené svazky (u Docker Desktopu se skutečnou cestou ve WSL) a **jen názvy** proměnných prostředí – hodnoty se do prohlížeče neposílají a příkaz prochází redakcí tajemství. ← vrátí seznam.
+- **Zastavit** (s potvrzením) spustí `docker stop --time 10` – SIGTERM a po 10 s SIGKILL. Dialog upozorní, když byl kontejner spuštěn s `--rm` (Docker ho smaže), když jde o Dev Container (připojený editor se odpojí) a ke kterému compose projektu patří (ostatní služby běží dál). Jiné akce (start, restart, smazání, exec, logy) panel záměrně nenabízí.
 
 ## Git
 
@@ -274,6 +285,9 @@ Známá omezení:
 | Agent: „není nainstalován – příkaz nebyl v login shellu nalezen“ | CLI musí být v `PATH` login shellu (`bash -lic 'command -v claude'`). Instalace přes nvm: ověř `nvm alias default` (globální balíčky jsou per verze Node), případně dej do `command` absolutní cestu. Pak ⟳ v panelu. |
 | Agent: „! chyba“ u profilu | `<cli> --version` skončil chybou nebo nedoběhl do 10 s – text chyby je v tooltipu. Spusť příkaz v terminálu. |
 | Agent se hned ukončí | Poslední výstup zůstane v jeho terminálu (např. chybějící přihlášení – přihlas se v terminálu agenta nebo v běžném terminálu, `claude` / `codex login`) a pak **Znovu**. |
+| Docker: „Docker CLI není nainstalované“ / „Docker Desktop nemá zapnutou integraci pro tuto WSL distribuci“ | Docker Desktop → *Settings → Resources → WSL integration* → zapnout pro svou distribuci, nebo nainstalovat Docker Engine ve WSL. Pak ⟳ v panelu. Jiná cesta k CLI: `docker.command` v konfiguraci. |
+| Docker: „Docker neběží“ | Spusť Docker Desktop ve Windows (případně `sudo service docker start` u Engine ve WSL) a počkej, až naběhne – panel se obnoví sám. |
+| Docker: „Chybí práva k docker socketu“ | Engine ve WSL: `sudo usermod -aG docker $USER`, pak se odhlas/`wsl --shutdown` a restartuj backend (skupina se načte až v novém přihlášení). |
 | Relace zmizely | Neběží tmux server: po `wsl --shutdown`, restartu Windows nebo `tmux kill-server` se relace neobnoví (jde o záměrné omezení). |
 
 ## Ověřené verze (2026-12-08)
@@ -281,14 +295,15 @@ Známá omezení:
 Node.js 24.2.0, npm 12.2.3, tmux 3.4, git 2.43.0 (vyžadováno ≥ 2.26 kvůli `--pathspec-from-file`), ripgrep 14.1.1, Ubuntu 24.04.5.
 Balíčky: monaco-editor 0.58.0, chokidar 5.0.0, picomatch 4.0.7, fastify 5.12.8, @fastify/static 11.0.0, ws 8.23.1, node-pty 1.1.0, zod 4.6.7, preact 10.29.8, @preact/signals 2.11.4, @xterm/xterm 6.0.0 (addon-fit 0.11.0, addon-unicode11 0.9.0, addon-web-links 0.12.0, addon-webgl 0.19.0), lucide-preact 1.88.0, vite 8.4.1, typescript 5.9.3, tsx 4.23.15, vitest 5.1.2, @playwright/test 1.64.0.
 AI agenti: detekce dostupnosti a verze ověřena s Claude Code 2.1.339 a Codex 0.174.0 (interaktivní práce s nimi zatím jen ručně, viz `docs/acceptance.md`).
+Docker: panel ověřen nad Docker Desktop 4.99.0 (engine 29.9.3) – jen čtení; zastavení ověřeno testy s falešným CLI.
 Ukázka `examples/three-terrain`: three 0.187.0, @types/three 0.187.0, vite 8.4.1, typescript 5.9.3.
 
 ## Struktura
 
 ```text
 shared/   sdílené typy, zod schémata protokolu, kódy chyb, normalizace cest
-server/   Fastify + ws backend (auth, projekty, tmux, terminal manager, soubory, watcher, hledání, úlohy, náhled, Git, agenti, události)
-client/   Preact UI (layout, xterm.js terminály, Explorer, Monaco editor, hledání, Problémy, úlohy, náhled, Výstup, Git, AI agenti)
+server/   Fastify + ws backend (auth, projekty, tmux, terminal manager, soubory, watcher, hledání, úlohy, náhled, Git, agenti, Docker, události)
+client/   Preact UI (layout, xterm.js terminály, Explorer, Monaco editor, hledání, Problémy, úlohy, náhled, Výstup, Git, AI agenti, Docker)
 examples/ three-terrain – samostatný ukázkový projekt Vite + Three.js s bridgem
 scripts/  dev / token / sessions
 tests/    unit, integration (reálný tmux/PTY), e2e (Playwright)

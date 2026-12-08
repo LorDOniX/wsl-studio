@@ -46,6 +46,7 @@ Stav k 2026-12-08 (etapy 0–3 = MVP, etapy 0–6 = v1: Git, AI agenti, stabiliz
 | Nahrazování v souboru (Ctrl+H) a v projektu (náhled, vynechání, potvrzení, přeskočení změněných a neuložených souborů) | ✅ auto – `unit/replace.test.ts`, `integration/replace.test.ts`, `e2e/replace.spec.ts`. Regexy, které se v JS chovají jinak než v rg, se přeskočí (ověřeno na `(?P<…>)` → 400 a na změněném souboru) |
 | Kontrola typů jako `tsc -b` (composite / solution), nic se nezapíše | ✅ auto – `integration/stage6.test.ts` (composite s chybou v referencujícím i upstream projektu, Vite solution), `e2e/replace.spec.ts` (UI). Ve skutečném monorepu porovnat s `npx tsc -b` 🖐 ručně (bod 29) |
 | Typy z node_modules a volby z tsconfigu v Monacu | ✅ auto – `integration/typings.test.ts`, `e2e/typings.spec.ts` (chyba typu z knihovny, `paths` alias, hover). Velký skutečný projekt (výkon, úplnost) 🖐 ručně (bod 30) |
+| Panel Docker: stav démona, běžící kontejnery s porty, detail, zastavení s potvrzením | ✅ auto – `integration/docker.test.ts`, `e2e/docker.spec.ts` s falešným CLI (stavy ok/neběží/bez práv/chybí, zastavení jen po potvrzení, hodnoty proměnných prostředí se neposílají). Nad skutečným Docker Desktopem ověřeno jen čtení (seznam a detail); zastavení skutečného kontejneru 🖐 ručně (bod 33) |
 
 ## Ruční kontrolní seznam (WSL + Windows)
 
@@ -81,3 +82,4 @@ Stav k 2026-12-08 (etapy 0–3 = MVP, etapy 0–6 = v1: Git, AI agenti, stabiliz
 30. **IntelliSense** ve skutečném projektu (např. React + Vite): po otevření `.tsx` souboru Problémy ukážou „IntelliSense: typy z N balíčků“; hover nad komponentou/funkcí z knihovny ukáže její typ, doplňování nabízí členy knihovny, `@/…` aliasy z tsconfigu fungují pro otevřené soubory. Velikost a čas načtení (Výstup → Backend, zdroj `typings`) jsou rozumné.
 31. **Nahrazování** v projektu: Ctrl+Shift+H, náhrada v několika souborech, `git diff` v terminálu ukáže jen očekávané změny; soubor s neuloženou změnou v editoru se přeskočí.
 32. **Srovnat s remote** na skutečné větvi s lokálním commitem navíc: náhled ho ukáže, po srovnání `git reflog` obsahuje předchozí HEAD a záložní stash je v *Stash*.
+33. **Docker**: s běžícím Docker Desktopem ikona velryby → „Běží · Docker Desktop …“, seznam odpovídá `docker ps`, odkaz na port otevře službu v nové kartě. Spustit pokusný kontejner `docker run -d --rm --name wsls-pokus -p 8099:80 nginx`, v detailu **Zastavit** → dialog upozorní na `--rm`, po potvrzení kontejner zmizí ze seznamu i z `docker ps`. Ukončit Docker Desktop: panel do ~5 s ukáže „Docker neběží“, po spuštění se sám vrátí.

@@ -77,7 +77,7 @@ export function DockerView() {
       <div class="pane-actions">
         <button
           class="icon-btn"
-          title="Obnovit"
+          title="Obnovit stav Dockeru"
           onClick={() => {
             void refreshDocker(true);
             if (sel) void loadDetail(sel);
@@ -97,7 +97,15 @@ export function DockerView() {
       <div class="docker-note small" data-docker-state={o.state}>
         <div class="docker-daemon">
           <span class={`docker-dot ${o.state === 'down' ? 'off' : 'bad'}`} />
-          <b>{o.state === 'down' ? 'Docker neběží' : o.state === 'missing' ? 'Docker není dostupný' : o.state === 'permission' ? 'Chybí oprávnění' : 'Chyba Dockeru'}</b>
+          <b>
+            {o.state === 'down'
+              ? 'Docker neběží'
+              : o.state === 'missing'
+                ? 'Docker není dostupný'
+                : o.state === 'permission'
+                  ? 'Chybí oprávnění'
+                  : 'Chyba Dockeru'}
+          </b>
         </div>
         <p>{o.message}</p>
         <p class="muted">Stav se ověřuje každých 5 s, dokud je panel otevřený.</p>
@@ -219,7 +227,9 @@ function ContainerDetail({ id, list }: { id: string; list: DockerContainer[] }) 
               class="btn btn-small btn-danger"
               disabled={!d.state.running || busy}
               title={d.state.running ? 'docker stop (SIGTERM, po 10 s SIGKILL)' : 'Kontejner neběží'}
-              onClick={() => void stopContainer({ id: d.id, name: d.name, image: d.image, autoRemove: d.autoRemove, compose: d.compose, devcontainer: d.devcontainer })}
+              onClick={() =>
+                void stopContainer({ id: d.id, name: d.name, image: d.image, autoRemove: d.autoRemove, compose: d.compose, devcontainer: d.devcontainer })
+              }
             >
               <Square size={11} /> {busy ? 'Zastavuji…' : 'Zastavit'}
             </button>
@@ -252,7 +262,10 @@ function ContainerDetail({ id, list }: { id: string; list: DockerContainer[] }) 
                 </Row>
               )}
               {d.user && <Row label="Uživatel">{d.user}</Row>}
-              <Row label="Restart">{d.restartPolicy ?? 'ne'}{d.autoRemove ? ' · --rm (smaže se po zastavení)' : ''}</Row>
+              <Row label="Restart">
+                {d.restartPolicy ?? 'ne'}
+                {d.autoRemove ? ' · --rm (smaže se po zastavení)' : ''}
+              </Row>
             </tbody>
           </table>
 
@@ -286,14 +299,16 @@ function ContainerDetail({ id, list }: { id: string; list: DockerContainer[] }) 
                   <Row label="Služba">{d.compose.service}</Row>
                   {d.compose.workingDir && (
                     <Row label="Adresář" mono>
-                      {d.compose.workingDir}
+                      <div class="docker-path-tail" title={d.compose.workingDir}>
+                        <bdi>{d.compose.workingDir}</bdi>
+                      </div>
                     </Row>
                   )}
                   {d.compose.configFiles.length > 0 && (
                     <Row label="Soubory" mono>
                       {d.compose.configFiles.map((f) => (
-                        <div key={f} class="docker-path" title={f}>
-                          {f}
+                        <div key={f} class="docker-path-tail" title={f}>
+                          <bdi>{f}</bdi>
                         </div>
                       ))}
                     </Row>
@@ -357,4 +372,3 @@ function ContainerDetail({ id, list }: { id: string; list: DockerContainer[] }) 
     </div>
   );
 }
-

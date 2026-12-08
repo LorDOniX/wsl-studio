@@ -62,7 +62,10 @@ export function classifyDockerError(r: Pick<RunResult, 'stderr' | 'missing' | 't
     return { state: 'missing', message: 'Docker Desktop nemá zapnutou integraci pro tuto WSL distribuci (Settings → Resources → WSL integration).' };
   }
   if (/permission denied.*docker(\.sock|_engine)|connect: permission denied/i.test(err)) {
-    return { state: 'permission', message: 'Chybí práva k docker socketu – přidej se do skupiny docker (sudo usermod -aG docker $USER) a přihlas se znovu do WSL.' };
+    return {
+      state: 'permission',
+      message: 'Chybí práva k docker socketu – přidej se do skupiny docker (sudo usermod -aG docker $USER) a přihlas se znovu do WSL.',
+    };
   }
   if (/Cannot connect to the Docker daemon|Is the docker daemon running|error during connect|daemon is not running|connection refused/i.test(err)) {
     return { state: 'down', message: 'Docker neběží – spusť Docker Desktop (nebo službu docker).' };
@@ -189,7 +192,8 @@ export function mapInspect(j: Record<string, any>): DockerContainerDetail {
     command: redact(cmd.map(quoteArg).join(' ')).slice(0, 2000),
     workingDir: cfg.WorkingDir || null,
     user: cfg.User || null,
-    restartPolicy: policy && policy !== 'no' ? `${policy}${host.RestartPolicy?.MaximumRetryCount ? ` (max ${host.RestartPolicy.MaximumRetryCount})` : ''}` : null,
+    restartPolicy:
+      policy && policy !== 'no' ? `${policy}${host.RestartPolicy?.MaximumRetryCount ? ` (max ${host.RestartPolicy.MaximumRetryCount})` : ''}` : null,
     autoRemove: !!host.AutoRemove,
     ports,
     networks: Object.entries((j.NetworkSettings?.Networks ?? {}) as Record<string, { IPAddress?: string }>).map(([name, n]) => ({

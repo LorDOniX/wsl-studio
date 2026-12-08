@@ -65,7 +65,9 @@ export function closeContainer(): void {
 }
 
 /** Zastavení s potvrzením (docker stop: SIGTERM, po 10 s SIGKILL). */
-export async function stopContainer(c: Pick<DockerContainer, 'id' | 'name' | 'image'> & { autoRemove?: boolean; compose?: { project: string } | null; devcontainer?: string | null }): Promise<void> {
+export async function stopContainer(
+  c: Pick<DockerContainer, 'id' | 'name' | 'image'> & { autoRemove?: boolean; compose?: { project: string } | null; devcontainer?: string | null },
+): Promise<void> {
   const ok = await confirmDialog({
     title: `Zastavit kontejner ${c.name}?`,
     message: (

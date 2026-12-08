@@ -127,7 +127,10 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   });
   watcher.on('changes', (projectId: string, changes) => {
     events.broadcastProject(projectId, { type: 'fs', projectId, changes });
-    void projects.resolveRoot(projectId).then((root) => search.invalidate(root)).catch(() => undefined);
+    void projects
+      .resolveRoot(projectId)
+      .then((root) => search.invalidate(root))
+      .catch(() => undefined);
   });
   watcher.on('resync', (projectId: string) => events.broadcastProject(projectId, { type: 'fs-resync', projectId }));
   watcher.on('status', (projectId: string, st) => events.broadcastProject(projectId, { type: 'watch-status', projectId, ...st }));
@@ -145,7 +148,25 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   const agents = new AgentManager(terminals, projects, output, { shell: config.shell, profiles: config.file.agentProfiles });
   const tsc = new TscService(projects, output);
   const docker = new DockerService(config.file.docker.command);
-  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher, runs, output, git, agents, tsc, docker };
+  const ctx: AppContext = {
+    config,
+    policy,
+    auth,
+    cookie,
+    projects,
+    terminals,
+    events,
+    health,
+    ignore,
+    search,
+    watcher,
+    runs,
+    output,
+    git,
+    agents,
+    tsc,
+    docker,
+  };
 
   terminals.on('session', (session) => events.broadcast({ type: 'session', session }));
   terminals.on('removed', ({ sessionId, projectId }) => events.broadcast({ type: 'session-removed', sessionId, projectId }));
