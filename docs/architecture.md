@@ -1,6 +1,6 @@
 # Architektura WSL Studio
 
-Podrobný návrh všech etap je v [`navrh-implementace.md`](navrh-implementace.md). Tento dokument popisuje **implementovaný** stav (etapy 0 a 1).
+Podrobný návrh všech etap je v [`navrh-implementace.md`](navrh-implementace.md). Tento dokument popisuje **implementovaný** stav (etapy 0–3 = MVP).
 
 ## Procesy
 
@@ -11,6 +11,9 @@ Windows Chrome/Edge ──HTTP/WS──► 127.0.0.1:4170  node server/dist/inde
                                    └─ execFile ─► `tmux -L wsl-studio new-session | kill-session | list-sessions …`
 
 tmux server (-L wsl-studio, samostatný démon) ─► session wsls_<id> ─► bash -l (cwd = kořen projektu)
+                                               └► session wsls_<id> (kind=run, remain-on-exit) ─► $SHELL -lic 'exec "$0" "$@"' npm run dev -- …
+
+Náhled: iframe v IDE ──HTTP/WS (HMR)──► localhost:<previewPort>  (dev server úlohy, jiný origin než IDE)
 ```
 
 Ve vývoji (`npm run dev`) servíruje UI Vite na `127.0.0.1:5173` a `/api` a `/ws` (včetně WS upgrade) proxuje na backend `127.0.0.1:4171`. Host i Origin zůstávají `localhost:5173` a backend je v dev režimu povoluje.
@@ -36,6 +39,11 @@ Ve vývoji (`npm run dev`) servíruje UI Vite na `127.0.0.1:5173` a `/api` a `/w
 | `services/ignore.ts` | pravidla `files.hide`/`files.exclude` (picomatch), globy pro `rg` |
 | `services/search-service.ts` | seznam souborů (`rg --files`, fallback průchod FS) s 5s cache, fuzzy hledání názvů |
 | `services/watcher-service.ts` | chokidar per projekt s ref-countem, dávky po 150 ms, >500 změn → `fs-resync`, polling na drvfs/9p, čekání na `ready` |
+| `services/scripts.ts` | skripty z `package.json` (max 1 MB), detekce správce balíčků (lockfile → `packageManager` → npm), sestavení příkazu, detekce loopback URL z výstupu (bez ANSI, preferuje „Local“) |
+| `services/process-tree.ts` | čtení `/proc/<pid>/stat` (ppid, starttime, stav), strom potomků, ověření identity procesu (PID + starttime, ne zombie), signály jen na zadaný seznam |
+| `services/net-probe.ts` | test obsazenosti portu (TCP 127.0.0.1 a ::1), HTTP sonda na loopback, vyhodnocení `X-Frame-Options` a CSP `frame-ancestors` vůči originu IDE |
+| `services/run-manager.ts` | konfigurace a běhy úloh (`runs.json`), start/restart/stop/zavření, smyčka sledování (500 ms), ring buffer Výstupu (300/projekt), obnova po restartu backendu |
+| `routes/runs.ts` | `/api/projects/:id/scripts`, `run-configs`, `runs`, `output`, `preview-check`; `/api/runs`, `/api/runs/:id/stop`, `DELETE /api/runs/:id` |
 | `websocket/upgrade.ts` | autorizace WS handshaku před upgradem |
 | `websocket/events-hub.ts` | `/ws/events` se sekvenčními čísly (per klient), odběr projektů (`subscribe`/`unsubscribe`) |
 
@@ -45,6 +53,22 @@ Ve vývoji (`npm run dev`) servíruje UI Vite na `127.0.0.1:5173` a `/api` a `/w
 2. Na `subscribed` (a na `fs-resync`, reconnect nebo díru v `seq`) si klient znovu načte rozbalené adresáře a zkontroluje revize otevřených souborů. Tím se dorovnají změny, které nastaly před zahájením sledování.
 3. Změny chodí jako `fs` dávky (`add`/`change`/`unlink`/`addDir`/`unlinkDir`). Explorer znovu načte jen dotčené načtené adresáře. Editor u otevřených souborů porovná revizi: čistý buffer se aktualizuje, buffer s neuloženými změnami přejde do konfliktu.
 4. `PUT /file` s `expectedRevision`: neshoda → `409 REVISION_CONFLICT` a nic se nezapíše. `null` znamená „vytvořit, jen pokud neexistuje“.
+
+## Tok úlohy (Run)
+
+1. `POST /api/projects/:id/runs {configId | script, restart?, ignorePortInUse?}`. Server ověří, že skript v `package.json` existuje. Pokud konfigurace chybí, vytvoří ji. Aktivní běh stejné konfigurace vrátí `409 RUN_ACTIVE` (s `restart` se nejdřív zastaví). Obsazený port náhledu vrátí `409 PORT_IN_USE`.
+2. Relace úlohy je tmux session s `@wsls_kind=run` a `remain-on-exit on`: po skončení procesu zůstane panel i log a dá se přečíst `pane_dead_status`/`pane_dead_signal`. Opakované spuštění použije `clear-history` + `respawn-pane` na stejné relaci.
+3. Smyčka sledování každých 500 ms čte `list-panes` (`pane_dead`, status, `pane_pid`). Při `starting → running` ověřuje připravenost HTTP požadavkem na `previewPort` + `previewPath`. Po `readyTimeoutMs` (od posledního startu nebo změny portu) zapíše jen varování. Prvních 120 s čte `capture-pane` a hledá URL, kterou nabídne k převzetí do konfigurace.
+4. Konec: `pane_dead=1` může přijít dřív než status (EOF vs. SIGCHLD), proto se na status čeká až 1 s. Výsledek je `stopped` (Stop nebo kód 0), jinak `failed`.
+5. **Stop:** snímek stromu procesů (`pane_pid` + potomci, každý s `starttime`) → `send-keys C-c` → čekání 5 s → SIGTERM procesům ze snímku, které jsou pořád tytéž (stejný starttime) → 5 s → SIGKILL → 5 s. Stav se uzavře, až žádný proces ze snímku nežije (a panel je mrtvý). Po smrti vedoucího procesu jádro pošle SIGHUP skupině na popředí, s tím se počítá.
+6. Ukončení relace úlohy z panelu terminálů (událost `removed` terminal manageru) úlohu odebere. Po restartu backendu `init` zahodí běhy bez relace a u aktivních obnoví sledování.
+7. Události: `run`, `run-removed` (všem), `run-configs` a `output` (odběratelům projektu).
+
+### Náhled a bridge
+
+- Klient vloží `http://localhost:<previewPort><previewPath>` do iframe se `sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads allow-pointer-lock"` (bez `allow-top-navigation`) a `referrerpolicy="no-referrer"`. `allow-same-origin` je potřeba kvůli storage/HMR aplikace. Izolaci od IDE zajišťuje odlišný origin (jiný port).
+- Před vložením se zavolá `GET /api/projects/:id/preview-check?port&path`: povolený je jen loopback a port z konfigurací/běhů projektu (jinak `403 PORT_NOT_ALLOWED`). Výsledek `{reachable, frameable, reason, status}` určí, zda náhled vloží stránku, nebo ukáže důvod a „Otevřít v nové kartě“.
+- Bridge (`postMessage`): IDE pošle `init` do přesného originu náhledu. Zprávy z iframe přijme jen při `event.origin === previewOrigin && event.source === iframe.contentWindow`, validuje je zod schématem `BridgeMessage` a omezuje na 20/s. Příkazy kamery posílá jen tehdy, když aplikace v `hello` ohlásila schopnost `camera`.
 
 ## Terminálový tok
 
@@ -85,6 +109,10 @@ Close kódy: `4404` relace neexistuje, `4410` relace skončila, `4429` příliš
 - `client/src/features/editor/editor-store.ts`: otevřené soubory, Monaco modely (jeden model na soubor, jedna instance editoru, view state per záložka), revize, konflikty, autosave, obnova záložek po reloadu (`project:<id>:editor`), diagnostika → Problémy. Monaco se načítá líně (vlastní chunk) s workery pro TS/JSON/CSS/HTML.
 - `client/src/features/explorer/Explorer.tsx`: líně načítaný strom, rozbalené složky v localStorage, kontextové menu, drag & drop, klávesnice.
 - `client/src/features/search/SearchView.tsx`, `features/problems/ProblemsPanel.tsx`: Ctrl+P a panel Problémy.
+- `client/src/features/run/run-store.ts`: běhy, konfigurace, skripty, Výstup (signály), dorovnání stavu po `subscribed`/`fs-resync`, obnova skriptů při změně `package.json`/lockfilu, akce (start s dotazem na restart a obsazený port, stop, zavření, „Použít pro náhled“).
+- `client/src/features/run/RunView.tsx`: tlačítko ▶ s nabídkou v horní liště, pohled Úlohy/Konfigurace/Skripty, dialog konfigurace.
+- `client/src/features/preview/PreviewPanel.tsx`: výběr úlohy, viewporty, stavy náhledu (neběží / čeká na port / nedostupné / nelze vložit), iframe, bridge, statistiky a ovládání kamery.
+- `client/src/features/output/OutputPanel.tsx`: panel Výstup.
 
 ## Testy
 
@@ -92,4 +120,6 @@ Close kódy: `4404` relace neexistuje, `4410` relace skončila, `4429` příliš
 - `tests/integration`: reálný HTTP server a tmux na odděleném socketu. Pokrývá HTTP/WS autorizaci, interaktivní bash, Unicode/ANSI, resize, Ctrl+C, detach/reattach, observer/takeover, nezávislé relace, restart backendu, terminate, `exit`, neplatné zprávy a velký výstup.
 - `tests/unit`: navíc `file-service` (revize, EOL/BOM, binární detekce, atomický zápis, symlinky, `.git`) a `search` (fuzzy, ignorovací pravidla).
 - `tests/integration/files.test.ts`: souborové API, 409 konflikt, traversal, CRUD s potvrzením, hlavičky `raw`, hledání bez `node_modules`, meta projektu, cwd terminálu, watcher přes WS (`subscribed`, `seq` bez děr, `fs-resync` nad 500 změn, odhlášení).
-- `tests/e2e`: produkční build v headless Chromiu. `studio.spec.ts` pokrývá přihlášení, přidání projektu, terminál, reload, restart backendu, dva terminály, layout a útok z jiného localhost originu. `files.spec.ts` pokrývá Explorer, editaci a Ctrl+S, obnovu záložek, externí změnu, konflikt s diffem a přepsáním, CRUD v Exploreru, obrázek, Ctrl+P, Problémy a CSP s Monaco workery.
+- `tests/unit/runs.test.ts`: parsování `/proc`, strom procesů (signál jen potomkům, recyklované PID), detekce URL, příkaz úlohy, skripty a správce balíčků, `X-Frame-Options`/`frame-ancestors`, schémata konfigurace a bridge.
+- `tests/integration/runs.test.ts`: reálný tmux a Node server ve fixture projektu: start → ready, detekce URL, log, `preview-check`, Stop s eskalací SIGTERM/SIGKILL jen na strom (vnuci, procesy mimo strom přežijí), `failed` s kódem, obsazený port, port IDE, `X-Frame-Options: DENY`, restart backendu, ukončení relace úlohy.
+- `tests/e2e`: produkční build v headless Chromiu. `studio.spec.ts` pokrývá přihlášení, přidání projektu, terminál, reload, restart backendu, dva terminály, layout a útok z jiného localhost originu. `files.spec.ts` pokrývá Explorer, editaci a Ctrl+S, obnovu záložek, externí změnu, konflikt s diffem a přepsáním, CRUD v Exploreru, obrázek, Ctrl+P, Problémy a CSP s Monaco workery. `run.spec.ts` pokrývá spuštění Vite projektu z UI, „Použít pro náhled“, náhled, bridge, pokusy iframe o přístup k DOM, API a WS IDE, HMR po Ctrl+S v Monacu a Stop s uvolněním portu. `three.spec.ts` spustí `examples/three-terrain` (pokud má nainstalované závislosti) a ověří skutečné statistiky z `renderer.info` a ovládání kamery.

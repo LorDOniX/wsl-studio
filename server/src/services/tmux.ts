@@ -66,6 +66,13 @@ export interface NewSessionOptions {
   env?: Record<string, string>;
 }
 
+export interface PaneStatus {
+  dead: boolean;
+  exitStatus: number | null;
+  exitSignal: number | null;
+  pid: number | null;
+}
+
 export class TmuxError extends Error {
   constructor(
     message: string,
@@ -218,6 +225,48 @@ export class Tmux {
   async capturePane(name: string, lines: number): Promise<string> {
     const n = Math.max(1, Math.min(lines, 10000));
     return this.run(['capture-pane', '-p', '-e', '-J', '-S', `-${n}`, '-t', `=${name}:`]);
+  }
+
+  /** Text panelu bez escape sekvencí (pro hledání URL ve výstupu). */
+  async capturePlain(name: string, lines: number): Promise<string> {
+    const n = Math.max(1, Math.min(lines, 10000));
+    return this.run(['capture-pane', '-p', '-J', '-S', `-${n}`, '-t', `=${name}:`]);
+  }
+
+  /** Stav jediného panelu relace (run relace mají jedno okno s jedním panelem). */
+  async paneStatus(name: string): Promise<PaneStatus | null> {
+    let out: string;
+    try {
+      out = await this.run(['list-panes', '-t', `=${name}:`, '-F', '#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{pane_pid}']);
+    } catch (err) {
+      if (err instanceof TmuxError && (err.kind === 'no-session' || err.kind === 'no-server')) return null;
+      throw err;
+    }
+    const [dead = '0', status = '', signal = '', pid = ''] = (out.split('\n')[0] ?? '').split('\t');
+    return {
+      dead: dead === '1',
+      exitStatus: status === '' ? null : Number(status),
+      exitSignal: signal === '' ? null : Number(signal),
+      pid: Number(pid) || null,
+    };
+  }
+
+  /** Pošle klávesu do panelu jako skutečný vstup TTY (např. C-c → SIGINT popředí). */
+  async sendKey(name: string, key: 'C-c'): Promise<void> {
+    await this.run(['send-keys', '-t', `=${name}:`, key]);
+  }
+
+  /** Znovu spustí příkaz v (mrtvém) panelu – log zůstane v jedné relaci. */
+  async respawnPane(name: string, cwd: string, command: string[], env: Record<string, string> = {}): Promise<void> {
+    if (command.length < 2) throw new Error('Příkaz musí mít alespoň 2 argumenty.');
+    // Historii předchozího běhu smazat dřív, než nový proces začne psát.
+    const args = ['clear-history', '-t', `=${name}:`, ';', 'respawn-pane', '-t', `=${name}:`, '-c', cwd];
+    for (const [k, v] of Object.entries(env)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) throw new Error(`Neplatný název proměnné: ${k}`);
+      args.push('-e', `${k}=${v}`);
+    }
+    args.push(...command);
+    await this.run(args, 10000);
   }
 
   /** Argumenty pro `tmux attach-session` (spouští node-pty). */

@@ -1,4 +1,4 @@
-import type { TerminalSessionInfo, HealthInfo, FsChange } from './types.js';
+import type { TerminalSessionInfo, HealthInfo, FsChange, RunInfo, RunConfig, OutputEntry } from './types.js';
 
 /** Události posílané serverem přes /ws/events. Každá má rostoucí `seq`. */
 export type ServerEvent =
@@ -11,6 +11,10 @@ export type ServerEvent =
   | { type: 'fs-resync'; seq: number; projectId: string }
   | { type: 'watch-status'; seq: number; projectId: string; mode: 'native' | 'polling' | 'off'; warning: string | null }
   /** Odběr projektu je aktivní (watcher dokončil počáteční průchod) – klient si dorovná stav, změny z mezidobí by jinak chyběly. */
-  | { type: 'subscribed'; seq: number; projectId: string; watching: boolean };
+  | { type: 'subscribed'; seq: number; projectId: string; watching: boolean }
+  | { type: 'run'; seq: number; run: RunInfo }
+  | { type: 'run-removed'; seq: number; runId: string; projectId: string }
+  | { type: 'run-configs'; seq: number; projectId: string; configs: RunConfig[] }
+  | { type: 'output'; seq: number; entry: OutputEntry };
 
 export type ServerEventPayload = ServerEvent extends infer E ? (E extends { seq: number } ? Omit<E, 'seq'> : never) : never;

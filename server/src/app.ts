@@ -25,6 +25,8 @@ import { registerFileRoutes } from './routes/files.js';
 import { IgnoreRules } from './services/ignore.js';
 import { SearchService } from './services/search-service.js';
 import { WatcherService } from './services/watcher-service.js';
+import { RunManager } from './services/run-manager.js';
+import { registerRunRoutes } from './routes/runs.js';
 
 export const SERVER_VERSION = '0.1.0';
 
@@ -46,6 +48,7 @@ export interface AppContext {
   ignore: IgnoreRules;
   search: SearchService;
   watcher: WatcherService;
+  runs: RunManager;
 }
 
 export interface App {
@@ -110,11 +113,21 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
     maxSessionsTotal: config.file.limits.maxSessionsTotal,
   });
   const cookie = cookieName(config.port);
-  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher };
+  const runs = new RunManager(tmux, terminals, projects, {
+    stateDir: config.stateDir,
+    shell: config.shell,
+    reservedPorts: [...new Set([config.port, ...config.publicPorts])],
+  });
+  const ctx: AppContext = { config, policy, auth, cookie, projects, terminals, events, health, ignore, search, watcher, runs };
 
   terminals.on('session', (session) => events.broadcast({ type: 'session', session }));
   terminals.on('removed', ({ sessionId, projectId }) => events.broadcast({ type: 'session-removed', sessionId, projectId }));
   await terminals.init();
+  runs.on('run', (run) => events.broadcast({ type: 'run', run }));
+  runs.on('removed', ({ runId, projectId }) => events.broadcast({ type: 'run-removed', runId, projectId }));
+  runs.on('configs', (projectId: string, configs) => events.broadcastProject(projectId, { type: 'run-configs', projectId, configs }));
+  runs.on('output', (entry) => events.broadcastProject(entry.projectId, { type: 'output', entry }));
+  await runs.init();
 
   const fastify = Fastify({
     logger: false,
@@ -202,6 +215,7 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
   registerProjectRoutes(fastify, ctx);
   registerTerminalRoutes(fastify, ctx);
   registerFileRoutes(fastify, ctx);
+  registerRunRoutes(fastify, ctx);
 
   const staticDir = config.staticDir;
   if (staticDir && existsSync(join(staticDir, 'index.html'))) {
@@ -233,6 +247,8 @@ export async function createApp(config: RuntimeConfig): Promise<App> {
     },
     async close() {
       events.closeAll();
+      runs.close();
+      await runs.flush();
       await watcher.closeAll();
       await terminals.shutdown();
       await fastify.close();

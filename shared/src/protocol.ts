@@ -113,3 +113,79 @@ export const DeleteEntryRequest = z.object({
   path: relPath.min(1),
   confirm: z.literal(true),
 });
+
+/* ---------------- Run manager ---------------- */
+
+const SCRIPT_RE = /^[^\0\n\r]{1,200}$/;
+/** Argumenty skriptu – bez řídicích znaků; předávají se přímo (bez shellu) za `--`. */
+const RunArg = z.string().min(1).max(500).regex(/^[^\0\n\r]+$/);
+const Port = z.number().int().min(1024).max(65535);
+const PreviewPath = z
+  .string()
+  .max(500)
+  .regex(/^\/[^\s#]*$/, 'Cesta musí začínat „/“ a nesmí obsahovat mezery ani „#“.');
+
+export const RUN_DEFAULTS = { readyTimeoutMs: 60_000, previewPath: '/' } as const;
+
+export const CreateRunConfigRequest = z.object({
+  name: z.string().trim().min(1).max(100),
+  script: z.string().regex(SCRIPT_RE),
+  args: z.array(RunArg).max(30).default([]),
+  previewPort: Port.nullable().default(null),
+  previewPath: PreviewPath.default('/'),
+  readyTimeoutMs: z.number().int().min(1000).max(600_000).default(RUN_DEFAULTS.readyTimeoutMs),
+});
+export type CreateRunConfigRequest = z.infer<typeof CreateRunConfigRequest>;
+
+export const PatchRunConfigRequest = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  script: z.string().regex(SCRIPT_RE).optional(),
+  args: z.array(RunArg).max(30).optional(),
+  previewPort: Port.nullable().optional(),
+  previewPath: PreviewPath.optional(),
+  readyTimeoutMs: z.number().int().min(1000).max(600_000).optional(),
+});
+
+/** Spuštění: buď existující konfigurace, nebo skript (konfigurace se vytvoří). */
+export const StartRunRequest = z
+  .object({
+    configId: z.string().min(1).max(64).optional(),
+    script: z.string().regex(SCRIPT_RE).optional(),
+    /** spustit, i když je previewPort obsazený jiným procesem */
+    ignorePortInUse: z.boolean().default(false),
+    /** běží-li už instance této konfigurace, nejdřív ji zastavit */
+    restart: z.boolean().default(false),
+  })
+  .refine((v) => !!v.configId !== !!v.script, 'Zadej configId nebo script.');
+
+export const PreviewCheckQuery = z.object({
+  port: z.coerce.number().int().min(1024).max(65535),
+  path: PreviewPath.default('/'),
+});
+
+/* ---------------- Bridge náhledu (postMessage) ---------------- */
+
+/** Zprávy aplikace v náhledu → IDE. IDE je přijímá jen z přesného originu náhledu a z jeho okna. */
+export const BridgeMessage = z.discriminatedUnion('type', [
+  z.object({
+    source: z.literal('wsl-studio-bridge'),
+    v: z.literal(1),
+    type: z.literal('hello'),
+    capabilities: z.array(z.enum(['stats', 'camera'])).max(10),
+    app: z.string().max(100).optional(),
+  }),
+  z.object({
+    source: z.literal('wsl-studio-bridge'),
+    v: z.literal(1),
+    type: z.literal('stats'),
+    /** chybí, pokud aplikace snímky nehlásí (bridge.frame()) – pak se FPS nezobrazuje */
+    fps: z.number().finite().min(0).max(1000).optional(),
+    frameMs: z.number().finite().min(0).max(10_000).optional(),
+    triangles: z.number().int().min(0).max(1e10).optional(),
+    drawCalls: z.number().int().min(0).max(1e7).optional(),
+    geometries: z.number().int().min(0).max(1e7).optional(),
+    textures: z.number().int().min(0).max(1e7).optional(),
+  }),
+]);
+export type BridgeMessage = z.infer<typeof BridgeMessage>;
+export type CameraAction = 'reset' | 'fit' | 'top' | 'front';

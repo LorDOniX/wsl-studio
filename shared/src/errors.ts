@@ -31,6 +31,13 @@ export const ERROR_CODES = [
   'READ_ONLY_PATH',
   'FILE_TOO_LARGE',
   'NOT_TEXT',
+  'SCRIPT_NOT_FOUND',
+  'NO_PACKAGE_JSON',
+  'RUN_NOT_FOUND',
+  'RUN_ACTIVE',
+  'PORT_IN_USE',
+  'PORT_NOT_ALLOWED',
+  'CONFIG_NOT_FOUND',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

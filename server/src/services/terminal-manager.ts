@@ -268,6 +268,49 @@ export class TerminalManager extends EventEmitter {
       if (!(await stat(real)).isDirectory()) throw new ApiError(400, 'NOT_A_DIRECTORY', 'Cesta není adresář.');
       cwd = real;
     }
+    const shellName = basename(this.opts.shell);
+    const count = [...this.sessions.values()].filter((s) => s.rec.projectId === projectId && s.rec.kind === 'shell').length;
+    const name = opts.name ?? `${shellName.charAt(0).toUpperCase()}${shellName.slice(1)}${count ? ` ${count + 1}` : ''}`;
+    return this.createSession(projectId, {
+      kind: 'shell',
+      name,
+      cwd,
+      cols: opts.cols,
+      rows: opts.rows,
+      command: [this.opts.shell, '-l'],
+      remainOnExit: false,
+    });
+  }
+
+  /**
+   * Relace pro úlohu (npm skript): příkaz běží přímo v panelu, `remain-on-exit` ponechá log
+   * i po skončení procesu. Kontrolu cwd provádí volající (kořen projektu).
+   */
+  async createRunSession(projectId: string, opts: { name: string; cwd: string; command: string[] }): Promise<TerminalSessionInfo> {
+    this.requireTmux();
+    return this.createSession(projectId, { kind: 'run', remainOnExit: true, ...opts });
+  }
+
+  /** Znovu spustí příkaz v existující run relaci (panel musí být mrtvý). */
+  async respawnRunSession(id: string, cwd: string, command: string[]): Promise<void> {
+    const s = this.getLive(id);
+    if (s.rec.kind !== 'run' || !s.live) throw new ApiError(409, 'SESSION_EXITED', 'Relace úlohy již neexistuje.');
+    this.requireTmux();
+    await this.tmux.respawnPane(s.rec.tmuxName, cwd, command, { TERM_PROGRAM: 'wsl-studio' });
+    s.activityAt = Date.now();
+    this.emitSession(s);
+  }
+
+  /** tmux název živé relace (pro run manager), nebo null. */
+  tmuxNameOf(id: string): string | null {
+    const s = this.sessions.get(id);
+    return s && s.live ? s.rec.tmuxName : null;
+  }
+
+  private async createSession(
+    projectId: string,
+    o: { kind: SessionKind; name: string; cwd: string; cols?: number; rows?: number; command: string[]; remainOnExit: boolean },
+  ): Promise<TerminalSessionInfo> {
     const liveAll = [...this.sessions.values()].filter((s) => s.live);
     const liveProject = liveAll.filter((s) => s.rec.projectId === projectId);
     if (liveAll.length >= this.opts.limits.maxSessionsTotal) {
@@ -277,14 +320,11 @@ export class TerminalManager extends EventEmitter {
       throw new ApiError(429, 'SESSION_LIMIT', `Dosažen limit ${this.opts.limits.maxSessionsPerProject} relací v projektu.`);
     }
     const id = newId(10);
-    const shellName = basename(this.opts.shell);
-    const count = [...this.sessions.values()].filter((s) => s.rec.projectId === projectId && s.rec.kind === 'shell').length;
-    const name = opts.name ?? `${shellName.charAt(0).toUpperCase()}${shellName.slice(1)}${count ? ` ${count + 1}` : ''}`;
     const rec: SessionRecord = {
       id,
       projectId,
-      name,
-      kind: 'shell',
+      name: o.name,
+      kind: o.kind,
       tmuxName: `wsls_${id}`,
       createdAt: new Date().toISOString(),
       exitCode: null,
@@ -293,12 +333,13 @@ export class TerminalManager extends EventEmitter {
     try {
       await this.tmux.newSession({
         name: rec.tmuxName,
-        cwd,
-        cols: opts.cols ?? DEFAULT_COLS,
-        rows: opts.rows ?? DEFAULT_ROWS,
-        command: [this.opts.shell, '-l'],
-        userOptions: { '@wsls_id': id, '@wsls_project': projectId, '@wsls_kind': 'shell' },
+        cwd: o.cwd,
+        cols: o.cols ?? DEFAULT_COLS,
+        rows: o.rows ?? DEFAULT_ROWS,
+        command: o.command,
+        userOptions: { '@wsls_id': id, '@wsls_project': projectId, '@wsls_kind': o.kind },
         env: { TERM_PROGRAM: 'wsl-studio' },
+        remainOnExit: o.remainOnExit,
       });
     } catch (err) {
       const msg = err instanceof TmuxError ? err.message : (err as Error).message;
@@ -307,7 +348,7 @@ export class TerminalManager extends EventEmitter {
     const s: LiveSession = { rec, live: true, activityAt: Date.now(), clients: new Set(), writer: null };
     this.sessions.set(id, s);
     this.persist();
-    log.info('terminal', `Vytvořena relace ${rec.tmuxName} (${name}) v projektu ${projectId}`);
+    log.info('terminal', `Vytvořena relace ${rec.tmuxName} (${o.kind}: ${o.name}) v projektu ${projectId}`);
     this.emitSession(s);
     return this.info(s);
   }

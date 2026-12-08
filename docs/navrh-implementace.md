@@ -1,8 +1,8 @@
 # WSL Studio – návrh implementace
 
 **Vstupy:** `docs/WSL-Studio-zadani.md`, `docs/WSL-Studio-vizualizace.png`
-**Stav:** etapy 0, 1 a 2 implementovány a otestovány (viz `docs/acceptance.md`), etapy 3–6 jsou zatím jen návrh.
-**Datum:** 2026-12-07
+**Stav:** etapy 0–3 (MVP) implementovány a otestovány (viz `docs/acceptance.md`), etapy 4–6 jsou zatím jen návrh.
+**Datum:** 2026-12-07, stav aktualizován 2026-12-08
 
 Dokument prochází zadání bod po bodu a ke každému uvádí konkrétní technické rozhodnutí, způsob implementace, rizika a způsob ověření. Číslování sekcí odpovídá zadání tam, kde to dává smysl.
 
@@ -697,7 +697,7 @@ Každá etapa končí spustitelnou verzí, aktualizovaným README a `docs/accept
 | **0 – Základ** | workspaces, TS konfigurace, `scripts/dev.mjs`, Fastify + statika, config/state store, auth (bootstrap, cookie, Host/Origin, ticket), CSP, layout shell se splittery a ukládáním, status bar s health | unit: host/origin/auth; integrace: 401/403 pro REST i WS; ruční: otevření z Windows Chrome |
 | **1 – Terminál** | tmux modul, terminal manager, `/ws/terminal`, xterm, role writer/observer, flow control, reconnect, SessionList, obnova po restartu backendu | integrace s reálným tmux (izolovaný socket `wsl-studio-test-<pid>`); E2E: echo, Unicode, dva terminály, reload; ruční: vim/nano/htop, Ctrl+C, resize |
 | **2 – Soubory/editor** | projekty, path guard, file API, Explorer, watcher + `/ws/events`, Monaco (záložky, uložení, revize, konflikty, view state), hledání názvů | unit: path guard (`../`, symlink, Unicode); integrace: konflikt 409; E2E: edit + Ctrl+S → ověření na disku, externí `sed` |
-| **3 – Run/preview** | skripty, run konfigurace, run manager (stavy, readiness, Stop se stromem procesů), preview + toolbar, X-Frame detekce, `examples/three-terrain` + bridge | integrace: Stop ukončí jen svůj strom; E2E: `npm run dev` fixture na 5174, HMR změna se projeví v iframe |
+| **3 – Run/preview** | skripty, run konfigurace, run manager (stavy, readiness, Stop se stromem procesů), preview + toolbar, X-Frame detekce, `examples/three-terrain` + bridge | integrace: Stop ukončí jen svůj strom; E2E: `npm run dev` fixture (náhodný volný port), HMR změna se projeví v iframe — **hotovo** (panel Výstup s událostmi úloh přibyl už zde) |
 | **= MVP** | etapy 0–3 + testy + bezpečnost | |
 | **4 – Git** | wrapper, porcelain v2 parser, status, DiffEditor, stage/unstage/commit, fetch/pull/push/switch, dekorace Exploreru | integrace v dočasném repu s názvy `a b.ts`, `-dash.ts`, `čeština.ts` |
 | **5 – Agenti** | profily, detekce, agentní relace, panel, interrupt/terminate, změny projektu | ruční: Claude Code interaktivně; Codex až po instalaci |

@@ -184,6 +184,12 @@ export function onFsEvents(l: FsListener): () => void {
   fsListeners.add(l);
   return () => fsListeners.delete(l);
 }
+/** Obecní odběratelé událostí (run manager, výstup…) – bez cyklických importů. */
+const eventListeners = new Set<(e: ServerEvent) => void>();
+export function onServerEvent(l: (e: ServerEvent) => void): () => void {
+  eventListeners.add(l);
+  return () => eventListeners.delete(l);
+}
 export const watchStatus = signal<Record<string, { mode: 'native' | 'polling' | 'off'; warning: string | null }>>({});
 /** Počítadlo zvýšené při (re)synchronizaci – komponenty si podle něj obnoví data. */
 export const resyncTick = signal(0);
@@ -219,6 +225,7 @@ function onEvent(e: ServerEvent): void {
       break;
     }
   }
+  for (const l of eventListeners) l(e);
 }
 
 function resync(): void {

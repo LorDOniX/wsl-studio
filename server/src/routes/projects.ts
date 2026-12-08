@@ -47,6 +47,7 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: AppContext): vo
     ctx.projects.get(id);
     if (terminateSessions === '1') await ctx.terminals.terminateProject(id);
     await ctx.projects.remove(id);
+    ctx.runs.forgetProject(id);
     ctx.events.broadcast({ type: 'projects-changed' });
     return { ok: true };
   });

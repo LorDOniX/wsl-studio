@@ -130,3 +130,79 @@ export interface FsChange {
   path: string;
   kind: FsChangeKind;
 }
+
+/* ---------------- Run manager a náhled ---------------- */
+
+export type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
+
+export interface ProjectScripts {
+  /** false = projekt nemá package.json (nebo je neplatný) */
+  hasPackageJson: boolean;
+  /** chyba čtení/parsování package.json (zobrazit uživateli) */
+  error: string | null;
+  packageManager: PackageManager;
+  /** podle čeho byl správce balíčků určen */
+  packageManagerSource: 'lockfile' | 'packageManager-field' | 'default';
+  scripts: { name: string; command: string }[];
+}
+
+export interface RunConfig {
+  id: string;
+  projectId: string;
+  name: string;
+  script: string;
+  args: string[];
+  /** port náhledu – zdroj pravdy pro preview (detekce z logu je jen nabídka) */
+  previewPort: number | null;
+  previewPath: string;
+  readyTimeoutMs: number;
+}
+
+export type RunStateName = 'starting' | 'running' | 'stopping' | 'stopped' | 'failed';
+
+export interface RunInfo {
+  id: string;
+  configId: string;
+  projectId: string;
+  /** terminálová relace (kind 'run') s živým logem */
+  sessionId: string;
+  name: string;
+  /** skutečně spuštěný příkaz (pro zobrazení) */
+  command: string[];
+  state: RunStateName;
+  /** služba na previewPort odpověděla na HTTP požadavek */
+  ready: boolean;
+  /** previewPort neodpověděl do readyTimeoutMs (varování, ne chyba) */
+  readyTimedOut: boolean;
+  previewPort: number | null;
+  previewPath: string;
+  /** URL nalezená ve výstupu procesu (např. Vite „Local: http://localhost:5173/“) */
+  detectedUrl: string | null;
+  exitCode: number | null;
+  exitSignal: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  /** jak skončil Stop: 'sigint' | 'sigterm' | 'sigkill' */
+  stopMethod: 'sigint' | 'sigterm' | 'sigkill' | null;
+}
+
+export type OutputLevel = 'info' | 'warn' | 'error';
+export interface OutputEntry {
+  seq: number;
+  ts: string;
+  projectId: string;
+  level: OutputLevel;
+  source: 'run';
+  message: string;
+  runId?: string;
+}
+
+export interface PreviewCheck {
+  /** cíl odpověděl */
+  reachable: boolean;
+  /** stránku lze vložit do iframe (X-Frame-Options / CSP frame-ancestors) */
+  frameable: boolean;
+  /** důvod, proč nelze vložit / není dostupná */
+  reason: string | null;
+  status: number | null;
+}

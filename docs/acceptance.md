@@ -2,14 +2,14 @@
 
 Legenda: **✅ auto** = ověřeno automatickým testem · **🖐 ručně** = nutné ověřit uživatelem ve WSL/Windows · **⏳** = etapa ještě není implementovaná · **◐** = částečně
 
-Stav k 2026-12-07 (etapy 0, 1 a 2).
+Stav k 2026-12-08 (etapy 0–3 = MVP).
 
 ## MVP
 
 | Kritérium | Stav | Kde ověřeno / poznámka |
 |---|---|---|
 | Po instalaci ve WSL2 lze otevřít IDE v Chrome ve Windows na zdokumentované localhost adrese | 🖐 ručně | E2E běží v Chromiu uvnitř WSL. Přístup z Windows přes localhost forwarding (WSL v režimu `nat`) musí ověřit uživatel |
-| Rozhraní odpovídá layoutu mockupu, panely mají měnitelnou velikost a viditelnost, stav UI se po reloadu obnoví | ✅ auto ◐ | `e2e: layout…` (splitter, skrytí náhledu, reload), `e2e: záložky přežijí reload`. Obsah náhledu a Gitu přibude v etapách 3 a 4 |
+| Rozhraní odpovídá layoutu mockupu, panely mají měnitelnou velikost a viditelnost, stav UI se po reloadu obnoví | ✅ auto ◐ | `e2e: layout…` (splitter, skrytí náhledu, reload), `e2e: záložky přežijí reload`, náhled s úlohou (`e2e/run.spec.ts`). Obsah panelu Git přibude v etapě 4 |
 | Backend nepřijímá nepovolený Host/Origin ani neautorizované REST a WS požadavky | ✅ auto | `integration/security.test.ts`, `e2e: stránka z jiného localhost originu…` |
 | Otevření povoleného projektu zobrazí složky a soubory; cesta mimo kořen (`../`, symlink) je odmítnuta | ✅ auto | `e2e: přidání projektu a Explorer…`, `integration/files: cesty mimo projekt…`, `unit/file-service` (symlink ven), `unit/project-service` |
 | `src/main.ts` lze upravit v Monacu a uložit Ctrl+S | ✅ auto | `e2e: otevření v Monacu, úprava a Ctrl+S…` (ověřuje obsah na disku) |
@@ -19,10 +19,10 @@ Stav k 2026-12-07 (etapy 0, 1 a 2).
 | Změna velikosti panelu aktualizuje PTY, TUI se nerozbije | ✅ auto ◐ / 🖐 | `stty size` po resize (integrace). Vizuálně vim/htop při tažení splitteru ověřit ručně |
 | Dlouhý příkaz v tmux pokračuje po reloadu, zavření prohlížeče a restartu backendu; ruční ukončení ho korektně ukončí | ✅ auto | integrace (restart backendu, detach) + e2e (reload, restart serveru, běžící smyčka). Zavření prohlížeče se chová stejně jako odpojení WS |
 | Po ztrátě WS je vidět skutečný stav a reconnect neodešle předchozí příkaz znovu | ✅ auto | e2e (`once.txt` po reloadu a restartu obsahuje jediný řádek), integrace (reconnect). Klient vstup během výpadku zahazuje |
-| `npm run dev` projektu, preview, HMR | ⏳ | etapa 3 |
-| Stop ukončí jen danou úlohu | ⏳ | etapa 3 |
+| `npm run dev` projektu, preview, HMR | ✅ auto ◐ / 🖐 | `e2e/run.spec.ts`: spuštění Vite projektu z ▶, detekce adresy a „Použít pro náhled“, náhled v iframe, HMR po Ctrl+S v Monacu (text v iframe se změní bez reloadu stránky). `e2e/three.spec.ts`: `examples/three-terrain` se skutečnými statistikami z `renderer.info` a ovládáním kamery. Integrace: stavy, readiness, log. Náhled v **Chrome ve Windows** (forwarding portu dev serveru) 🖐 ručně |
+| Stop ukončí jen danou úlohu | ✅ auto | `integration/runs: Stop eskaluje SIGTERM a SIGKILL jen na strom úlohy` (server ignorující SIGINT/SIGTERM/SIGHUP s dítětem a vnukem; procesy mimo strom přežijí), `unit/runs: recyklované PID se nezabije`, `e2e: Stop ukončí dev server a uvolní port` |
 | Cizí preview origin nemůže číst API ani otevřít WS | ✅ auto | e2e s reálnou stránkou na jiném localhost portu (GET zablokován, POST text/plain odmítnut, WS odmítnut) |
-| Chybějící node-pty, tmux, projekt, port nebo pád dev serveru je srozumitelně oznámen | ◐ | node-pty, tmux a rg: health, stavová lišta, uvítací obrazovka, log při startu. Obsazený port backendu: hláška při startu. Neexistující projekt: označen „nedostupný“. Dev server ⏳ etapa 3 |
+| Chybějící node-pty, tmux, projekt, port nebo pád dev serveru je srozumitelně oznámen | ✅ auto ◐ | node-pty, tmux a rg: health, stavová lišta, uvítací obrazovka, log při startu. Obsazený port backendu: hláška při startu. Neexistující projekt: označen „nedostupný“. Úlohy (integrace): chybějící `package.json`/skript, obsazený port náhledu (`409` + dotaz „Spustit přesto“), port IDE odmítnut, pád dev serveru → `failed` s kódem + notifikace + Výstup, port neodpovídá → varování, stránka s `X-Frame-Options` → „nelze vložit“. Texty v UI pro tyto stavy jsou ověřené jen zčásti (e2e: neběží) |
 
 ## v1
 
@@ -32,9 +32,9 @@ Stav k 2026-12-07 (etapy 0, 1 a 2).
 | Git s názvy obsahujícími mezery, pomlčky, češtinu | ⏳ etapa 4 |
 | Codex a Claude Code v samostatných relacích | ⏳ etapa 5 (Codex v tomto prostředí není nainstalován) |
 | Odpojení agenta nepřeruší tmux relaci | ◐ mechanismus je stejný jako u shellových relací (✅ auto), agentní profily ⏳ |
-| Přepínání projektů nemíchá relace, editory, Git ani preview | ◐ relace a editorové záložky jsou vázané na projekt (záložky a rozbalení stromu se ukládají per projekt); automatický test přepínání dvou projektů zatím chybí. Git a preview ⏳ |
+| Přepínání projektů nemíchá relace, editory, Git ani preview | ◐ relace, editorové záložky, úlohy, konfigurace, Výstup a náhled jsou vázané na projekt; automatický test přepínání dvou projektů zatím chybí. Git ⏳ |
 | Velké množství výstupu nezpůsobí neomezený růst paměti | ✅ auto ◐ | flow control (ACK + pause/resume, limit fronty WS). Test `seq 1 200000`. Souborové změny: dávky s limitem 500 → `fs-resync` (integrace, 700 souborů). Zátěžový test velkého repozitáře ⏳ etapa 6 |
-| README: instalace, spuštění, konfigurace, potíže, bezpečnost, ukončení relací | ✅ (pro etapy 0–2) |
+| README: instalace, spuštění, konfigurace, potíže, bezpečnost, ukončení relací | ✅ (pro etapy 0–3) |
 
 ## Ruční kontrolní seznam (WSL + Windows)
 
@@ -48,3 +48,9 @@ Stav k 2026-12-07 (etapy 0, 1 a 2).
 8. Otevřít soubor ve skutečném projektu, upravit ho a v terminálu spustit `git stash` (nebo nechat soubor upravit agentem). Má se ukázat banner konfliktu. Vyzkoušet *Porovnat* a *Načíst z disku*.
 9. Otevřít projekt na `/mnt/c/…`: stavová lišta ukáže „polling“. Změna souboru z Windows editoru se do ~1–2 s projeví v Exploreru i v editoru.
 10. Ověřit, že zkratky Ctrl+S a Ctrl+P v Chrome ve Windows nespustí ukládání nebo tisk stránky.
+11. `cd examples/three-terrain && npm install`, v IDE přidat projekt `wsl-studio/examples/three-terrain`, ▶ `dev`, nastavit port náhledu 5174. V **Chrome ve Windows** se má zobrazit ostrov se statistikami (FPS, trojúhelníky 51 202) a tlačítky kamery.
+12. Upravit `COLORS` v `src/terrain.ts`, Ctrl+S: náhled se aktualizuje přes HMR bez reloadu IDE.
+13. Otevřít náhled v nové kartě Windows Chrome (ikona ↗): `http://localhost:5174/` musí fungovat (localhost forwarding portu dev serveru).
+14. Spustit dev server ručně v terminálu IDE (`npm run dev`) a pak ▶: IDE má nahlásit obsazený port a nic neukončit.
+15. Stop: dev server skončí, port se uvolní (`ss -ltn | grep 5174`), ostatní terminály a procesy běží dál.
+16. Restartovat backend (`Ctrl+C` na `npm start`, znovu `npm start`) při běžící úloze: úloha běží dál, náhled se znovu zobrazí a Stop funguje.

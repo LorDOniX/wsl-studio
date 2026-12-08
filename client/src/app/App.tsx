@@ -5,13 +5,11 @@ import {
   GitBranch,
   Play,
   Bot,
-  Square,
   PanelLeft,
   PanelBottom,
   PanelRight,
   LogOut,
   Code2,
-  ExternalLink,
 } from 'lucide-preact';
 import {
   activeProject,
@@ -38,6 +36,10 @@ import { SearchView, searchFocusTick } from '../features/search/SearchView';
 import { ProblemsPanel } from '../features/problems/ProblemsPanel';
 import { ContextMenuHost } from '../components/ContextMenu';
 import { activeKey, problems, saveFile } from '../features/editor/editor-store';
+import { RunControls, RunView } from '../features/run/RunView';
+import { PreviewPanel } from '../features/preview/PreviewPanel';
+import { OutputPanel } from '../features/output/OutputPanel';
+import { projectOutput } from '../features/run/run-store';
 
 export function App() {
   useEffect(() => {
@@ -161,14 +163,7 @@ function TopBar() {
       <ProjectPicker />
       <ConnectionPill />
       <div class="topbar-spacer" />
-      <div class="run-group" title="Spouštění npm skriptů přibude v etapě 3 (Run manager).">
-        <button class="btn run-btn" disabled>
-          <Play size={14} /> Spustit
-        </button>
-        <button class="btn icon-only" disabled aria-label="Zastavit">
-          <Square size={13} />
-        </button>
-      </div>
+      <RunControls />
       <div class="toggle-group" role="group" aria-label="Rozložení">
         <button class={`icon-btn${l.sidebarVisible ? ' on' : ''}`} title="Postranní panel (Ctrl+B)" aria-pressed={l.sidebarVisible} onClick={() => toggle('sidebarVisible')}>
           <PanelLeft size={17} />
@@ -199,7 +194,7 @@ const RAIL: { id: Layout['activeView']; label: string; icon: typeof Files; ready
   { id: 'explorer', label: 'Průzkumník', icon: Files, ready: true },
   { id: 'search', label: 'Hledání (Ctrl+P)', icon: Search, ready: true },
   { id: 'git', label: 'Git', icon: GitBranch, ready: false, stage: 'etapa 4' },
-  { id: 'run', label: 'Spouštění a úlohy', icon: Play, ready: false, stage: 'etapa 3' },
+  { id: 'run', label: 'Spouštění a úlohy', icon: Play, ready: true },
   { id: 'agents', label: 'AI agenti', icon: Bot, ready: false, stage: 'etapa 5' },
 ];
 
@@ -232,7 +227,7 @@ function ActivityRail() {
 
 function SideBar() {
   const view = layout.value.activeView;
-  return <aside class="sidebar">{view === 'search' ? <SearchView /> : <Explorer />}</aside>;
+  return <aside class="sidebar">{view === 'search' ? <SearchView /> : view === 'run' ? <RunView /> : <Explorer />}</aside>;
 }
 
 function MainArea() {
@@ -276,30 +271,10 @@ function TopRow() {
             onChange={(px) => setLayout({ editorRatio: clamp(px / (rowRef.current?.clientWidth ?? 1000), 0.15, 0.85) })}
             onReset={() => setLayout({ editorRatio: DEFAULT_LAYOUT.editorRatio })}
           />
-          <PreviewArea />
+          <PreviewPanel />
         </>
       )}
     </div>
-  );
-}
-
-function PreviewArea() {
-  return (
-    <section class="preview-area">
-      <div class="pane-header">
-        <span>Náhled</span>
-        <div class="pane-actions">
-          <button class="icon-btn" disabled title="Otevřít v nové kartě – po spuštění dev serveru (etapa 3)">
-            <ExternalLink size={14} />
-          </button>
-        </div>
-      </div>
-      <div class="placeholder">
-        Živý náhled běžící aplikace se zobrazí po spuštění dev serveru přes Run manager (etapa 3).
-        <br />
-        Do té doby můžeš dev server spustit v terminálu a otevřít ho v nové kartě.
-      </div>
-    </section>
   );
 }
 
@@ -307,13 +282,20 @@ const BOTTOM_TABS: { id: Layout['bottomTab'] | 'debug'; label: string; ready: bo
   { id: 'terminal', label: 'Terminál', ready: true },
   { id: 'git', label: 'Git', ready: false, note: 'etapa 4' },
   { id: 'problems', label: 'Problémy', ready: true },
-  { id: 'output', label: 'Výstup', ready: false, note: 'etapa 6' },
+  { id: 'output', label: 'Výstup', ready: true },
   { id: 'debug', label: 'Ladění', ready: false, note: 'debugger (DAP) je plánován až po v1' },
 ];
+
+/** Varování/chyby ve Výstupu, které uživatel ještě neviděl (od posledního otevření záložky). */
+let outputSeenSeq = 0;
+function unseenOutputWarnings(): number {
+  return projectOutput.value.filter((e) => e.seq > outputSeenSeq && e.level !== 'info').length;
+}
 
 function BottomPanel() {
   const l = layout.value;
   const problemCount = problems.value.filter((p) => p.projectId === activeProject.value?.id).length;
+  const outputWarnings = l.bottomTab === 'output' ? 0 : unseenOutputWarnings();
   return (
     <section class="bottom-panel">
       <div class="panel-tabs" role="tablist">
@@ -325,10 +307,15 @@ function BottomPanel() {
             class={`panel-tab${l.bottomTab === t.id ? ' active' : ''}`}
             disabled={!t.ready}
             title={t.ready ? t.label : `${t.label} – zatím není k dispozici (${t.note})`}
-            onClick={() => t.id !== 'debug' && setLayout({ bottomTab: t.id })}
+            onClick={() => {
+              if (t.id === 'debug') return;
+              if (l.bottomTab === 'output') outputSeenSeq = projectOutput.value.at(-1)?.seq ?? outputSeenSeq;
+              setLayout({ bottomTab: t.id });
+            }}
           >
             {t.label}
             {t.id === 'problems' && problemCount > 0 && <span class="count-badge">{problemCount}</span>}
+            {t.id === 'output' && outputWarnings > 0 && <span class="count-badge warn">{outputWarnings}</span>}
           </button>
         ))}
         <div class="topbar-spacer" />
@@ -340,6 +327,7 @@ function BottomPanel() {
           <TerminalPanel />
         </div>
         {l.bottomTab === 'problems' && <ProblemsPanel />}
+        {l.bottomTab === 'output' && <OutputPanel />}
       </div>
     </section>
   );

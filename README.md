@@ -1,6 +1,6 @@
 # WSL Studio
 
-Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeči ve Windows na `localhost`. Pracuje se skutečnými soubory a procesy WSL; terminály jsou skutečné Linuxové PTY v relacích `tmux`, které přežijí reload stránky, zavření prohlížeče i restart backendu.
+Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeči ve Windows na `localhost`. Pracuje se skutečnými soubory a procesy WSL; terminály jsou skutečné Linuxové PTY v relacích `tmux`, které přežijí reload stránky, zavření prohlížeče i restart backendu. Dev server projektu (např. Vite) se spouští jako úloha v tmux a jeho výstup se zobrazuje v náhledu vedle editoru.
 
 - Zadání: [`docs/WSL-Studio-zadani.md`](docs/WSL-Studio-zadani.md), vizuální předloha [`docs/WSL-Studio-vizualizace.png`](docs/WSL-Studio-vizualizace.png)
 - Návrh implementace: [`docs/navrh-implementace.md`](docs/navrh-implementace.md)
@@ -14,12 +14,12 @@ Lokální webové IDE, které běží uvnitř WSL2 a otevírá se v prohlížeč
 | 0 – Základ | repo, backend, sdílené typy, layout, autentizace | **hotovo** |
 | 1 – Terminál | xterm.js, node-pty, WS, tmux, reconnect, více relací | **hotovo** |
 | 2 – Soubory/editor | Explorer, Monaco, watcher, konflikty, hledání názvů souborů (Ctrl+P), Problémy | **hotovo** |
-| 3 – Run/preview | npm skripty, preview, HMR | čeká |
+| 3 – Run/preview | npm skripty a konfigurace úloh, Stop jen stromu úlohy, náhled v iframe, HMR, bridge statistik, panel Výstup, ukázka `examples/three-terrain` | **hotovo** (= MVP) |
 | 4 – Git | status, diff, stage, commit | čeká |
 | 5 – Agenti | Codex, Claude Code | čeká |
 | 6 – Stabilizace | fulltextové hledání, Výstup, zátěž | čeká |
 
-Ovládací prvky dalších etap jsou v UI vidět (podle mockupu), ale jsou neaktivní a tooltip uvádí, ve které etapě přibudou.
+Etapy 0–3 tvoří MVP. Ovládací prvky dalších etap (Git, Agenti, Ladění) jsou v UI vidět podle mockupu, ale jsou neaktivní a tooltip uvádí, ve které etapě přibudou.
 
 ## Požadavky
 
@@ -67,7 +67,7 @@ npm run token -- --dev # pro npm run dev (port 5173)
 | `npm run test:e2e` | build + Playwright (headless Chromium ve WSL) |
 | `npm run typecheck` | typová kontrola všech balíčků |
 
-Ctrl+C na `npm start` / `npm run dev` ukončí jen backend. Terminálové relace v tmux běží dál a po dalším startu se k nim znovu připojíš.
+Ctrl+C na `npm start` / `npm run dev` ukončí jen backend. Terminálové relace i úlohy (dev servery) v tmux běží dál a po dalším startu se k nim znovu připojíš.
 
 ## Konfigurace
 
@@ -95,7 +95,7 @@ Ctrl+C na `npm start` / `npm run dev` ukončí jen backend. Terminálové relace
 - `files.maxTextBytes` – větší soubory se v editoru neotevřou (zobrazí se jen informace).
 - Po změně konfigurace restartuj backend.
 
-Stav (`~/.local/state/wsl-studio/`, adresář `0700`, soubory `0600`) obsahuje `projects.json`, `sessions.json`, `auth.json` (jen SHA-256 hashe session), `bootstrap.json`, `bootstrap-url` a vygenerovaný `tmux.conf`.
+Stav (`~/.local/state/wsl-studio/`, adresář `0700`, soubory `0600`) obsahuje `projects.json`, `sessions.json`, `runs.json` (konfigurace a běhy úloh), `auth.json` (jen SHA-256 hashe session), `bootstrap.json`, `bootstrap-url` a vygenerovaný `tmux.conf`.
 
 Proměnné prostředí (viz `.env.example`): `WSL_STUDIO_PORT`, `WSL_STUDIO_CONFIG_DIR`, `WSL_STUDIO_STATE_DIR`, `WSL_STUDIO_TMUX_SOCKET`.
 
@@ -115,6 +115,38 @@ npm run sessions                     # výpis
 tmux -L wsl-studio attach -t =wsls_… # připojení z běžného terminálu
 tmux -L wsl-studio kill-server       # ukončí všechny relace WSL Studio
 ```
+
+## Spouštění úloh a náhled
+
+- **▶ v horní liště** spustí naposledy použitou konfiguraci. Rozbalovací šipka nabízí uložené konfigurace, všechny skripty z `package.json` a „Spravovat úlohy…“ (pohled ▷ v levé liště). Seznam skriptů se obnoví při změně `package.json` nebo lockfilu.
+- **Konfigurace úlohy:** název, skript, argumenty (oddělené mezerou, uvozovky seskupují; předají se za `--` bez shellové interpretace), **port náhledu**, cesta (`/`) a timeout připravenosti (výchozí 60 s). Konfigurace se ukládají per projekt do `~/.local/state/wsl-studio/runs.json`. Spuštění skriptu, který ještě konfiguraci nemá, ji vytvoří automaticky (bez portu).
+- **Správce balíčků** se určí podle lockfilu (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock(b)`), pak podle pole `packageManager`, jinak npm. Spouští se `<pm> run <skript> -- <argumenty>`.
+- **Úloha běží v tmux relaci** (druh „úloha“ v panelu terminálů), takže přežije reload i restart backendu a její terminál je zároveň úplný log. Spouští se přes login shell uživatele (`$SHELL -lic`, u fish a jiných ne-POSIX shellů `/bin/bash`), takže se načte nvm a PATH. **Node v úloze je tedy výchozí verze z tvého nvm (`nvm alias default`), ne Node backendu.** Pokud projekt potřebuje jinou verzi, nastav `nvm alias default 24` nebo ji uveď ve skriptu.
+- **Stavy:** spouští se → běží → (připraveno) → zastavuje se → zastaveno / selhalo (s kódem nebo signálem). „Připraveno“ znamená, že port náhledu odpověděl na HTTP požadavek (127.0.0.1, pak ::1). Nepřipravenost do timeoutu je jen varování, náhled jde zobrazit i tak.
+- **Port je zdroj pravdy z konfigurace.** Adresu, kterou dev server vypíše (např. Vite `Local: http://localhost:5174/`), WSL Studio jen nabídne tlačítkem „Použít pro náhled“, které ji uloží do konfigurace. Liší-li se vypsaný port od nastaveného, objeví se varování ve Výstupu.
+- **Obsazený port:** před spuštěním se ověří, zda port náhledu už někdo neposlouchá. Pokud ano, WSL Studio nic neukončuje, jen se zeptá, zda spustit přesto. Port samotného IDE nastavit nejde.
+- **Stop:** pošle Ctrl+C (jako v terminálu). Když strom procesů úlohy do 5 s neskončí, dostane SIGTERM, po dalších 5 s SIGKILL. Signály jdou **jen na procesy, které byly ve stromu úlohy** v okamžiku zastavení (ověřené podle PID i času startu z `/proc`, takže recyklované PID se nezasáhne); jiné procesy na stejném portu ani jinde se nikdy plošně nezabíjejí. Stav „zastaveno“ se nastaví, až zanikne celý strom.
+- **Restart** běžící úlohy ji nejdřív zastaví stejným postupem. Opakované spuštění použije stejnou tmux relaci (log se před tím vymaže). **Zavřít** ukončí relaci úlohy (jen když neběží).
+- **Náhled** (pravý panel) ukazuje úlohu vybranou v rozbalovacím seznamu, jinak naposledy spuštěnou úlohu s portem. Nabízí obnovit, otevřít v nové kartě, maximalizovat a pevné viewporty (celá plocha, mobil 375×667, tablet 768×1024, notebook 1280×800; pevný viewport se zmenší, aby se vešel). Když úloha neběží, port ještě neodpovídá, stránka není dostupná nebo zakazuje vložení do rámu (`X-Frame-Options`, CSP `frame-ancestors`), náhled to řekne a nabídne log nebo otevření v nové kartě – **ochranu cílové stránky nijak neobchází**.
+- **HMR** funguje, protože Vite běží přímo ve WSL na skutečných souborech: Ctrl+S v editoru → watcher Vite → aktualizace v náhledu.
+- **Výstup** (spodní panel): události úloh (spuštění, připravenost, konec, varování portu) s odkazem na log. Počet nových varování je u záložky. Úplný výstup procesu je v terminálu úlohy.
+
+### Bridge statistik (volitelný)
+
+Náhled umí zobrazit statistiky a ovládat kameru 3D aplikace, pokud aplikace sama zapojí malý adaptér (vzor: [`examples/three-terrain/src/wsl-studio-bridge.ts`](examples/three-terrain/src/wsl-studio-bridge.ts)). Bez něj se statistiky nezobrazují vůbec – nic se neodhaduje.
+
+- IDE po načtení iframe pošle `{ source: 'wsl-studio', v: 1, type: 'init' }`, aplikace odpoví `hello` (schopnosti `stats`, `camera`) a pak zhruba 2× za sekundu `stats` (`fps`, `frameMs`, `triangles`, `drawCalls`, `geometries`, `textures` – hodnoty z `renderer.info` a skutečně změřených snímků).
+- IDE přijímá zprávy jen z přesného originu náhledu a jen z okna svého iframe, validuje je schématem a omezuje na 20 zpráv/s. Kamera: `reset`, `fit`, `top`, `front`; aplikace je přijímá jen z originu, který poslal `init`.
+
+### Ukázkový projekt `examples/three-terrain`
+
+Samostatný projekt Vite + TypeScript + Three.js (procedurální ostrov, OrbitControls, bridge). Není závislostí IDE.
+
+```bash
+cd examples/three-terrain && npm install
+```
+
+V IDE přidej projekt `wsl-studio/examples/three-terrain` (repo leží v `~/projekty`), v ▶ spusť `dev`, v „Spravovat úlohy…“ nastav port náhledu **5174** (nebo klikni „Použít pro náhled“), a pak uprav třeba `COLORS` v `src/terrain.ts` a ulož.
 
 ## Soubory a editor
 
@@ -145,6 +177,8 @@ Webový terminál má plná oprávnění tvého WSL uživatele, včetně příst
 - **`Sec-Fetch-Site`:** pokud prohlížeč posílá hodnotu jinou než `same-origin`/`none`, požadavek se odmítne. Platí i pro čtecí GET.
 - **WebSocket:** před upgradem se kontroluje Host, přesný Origin, cookie a jednorázový ticket (30 s) vázaný na konkrétní relaci. Prohlížeč na WebSocket neaplikuje CORS a cookie by poslal i z jiného localhost portu, proto je ticket druhá nezávislá bariéra.
 - **Hlavičky:** CSP s `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`.
+- **Náhled:** aplikace v náhledu běží na jiném originu (`localhost:<port úlohy>`), takže na API ani WebSocket IDE nedosáhne (viz výše) a nemůže číst DOM IDE. Iframe má `sandbox` bez `allow-top-navigation` (nepřesměruje IDE) a `referrerpolicy="no-referrer"`. Do náhledu jde vložit jen `localhost`/`127.0.0.1` s portem z konfigurace úlohy. Kontrola dostupnosti (`/preview-check`) se ptá jen na loopback a jen na porty náhledu daného projektu, takže ji nelze zneužít jako proxy.
+- **Úlohy:** spouští se jen skript, který v `package.json` skutečně existuje, a argumenty jdou jako samostatné položky (žádné skládání shellového řetězce).
 - **Procesy:** spouštějí se výhradně jako `execFile`/`spawn` s polem argumentů a bez shellu. Neexistuje žádný obecný `exec` endpoint.
 - **Prostředí:** shell v relacích nedostane proměnné backendu (`npm_*`, `WSL_STUDIO_*`, `NODE_OPTIONS`…). Tokeny ani prostředí se nelogují.
 - **Root:** backend odmítne start pod rootem.
@@ -169,19 +203,27 @@ Známá omezení:
 | Editor hlásí chyby importů nebo typů z knihoven | Diagnostika Monaca nezná `node_modules` ani `tsconfig`. Rozhodující je `npx tsc --noEmit`. |
 | Port 4170 je obsazený | Neběží už jiná instance? `ss -ltnp \| grep 4170`, případně `WSL_STUDIO_PORT=4180 npm start` |
 | Přihlašovací odkaz nefunguje | Platí 10 minut a jen jednou: `npm run token` |
+| Náhled: „Port … už používá jiný proces“ | Běží jiná instance dev serveru (třeba z vlastního terminálu)? `ss -ltnp \| grep <port>`. WSL Studio cizí procesy nezabíjí. Vite bez `--strictPort` by si vzal jiný port a náhled by ukazoval ten starý proces – doporučujeme `--strictPort`. |
+| Náhled: „čekám na port“ | Odpovídá port v konfiguraci tomu, co dev server vypsal? Klikni „Použít pro náhled“ u detekované adresy, nebo „Přesto zobrazit“. Vite musí poslouchat na `localhost`/`127.0.0.1`. |
+| Náhled: „Stránku nelze vložit do náhledu“ | Stránka posílá `X-Frame-Options` nebo CSP `frame-ancestors`. Otevři ji v nové kartě, případně upravit hlavičky ve vlastním dev serveru. |
+| Náhled z Windows nefunguje, i když IDE ano | Port dev serveru musí být z Windows dostupný přes localhost forwarding stejně jako port IDE (zatím ručně neověřeno). Vite na `localhost` může poslouchat jen na `::1`; pokud forwarding v režimu `nat` IPv6 nepřenese, zkus `--host 127.0.0.1`. |
+| Úloha běží s jinou verzí Node | Úloha používá login shell, tedy `nvm alias default`. `nvm alias default 24` nebo `.nvmrc` + `nvm use` ve skriptu. |
+| Úloha nejde zastavit | Stop eskaluje Ctrl+C → SIGTERM → SIGKILL na strom procesů úlohy (max. ~10 s). Procesy, které se od stromu odpojily (`setsid`, démoni), nezasáhne – ukonči je ručně. |
 | Relace zmizely | Neběží tmux server: po `wsl --shutdown`, restartu Windows nebo `tmux kill-server` se relace neobnoví (jde o záměrné omezení). |
 
-## Ověřené verze (2026-12-07)
+## Ověřené verze (2026-12-08)
 
 Node.js 24.2.0, npm 12.2.3, tmux 3.4, git 2.43.0, ripgrep 14.1.1, Ubuntu 24.04.5.
 Balíčky: monaco-editor 0.58.0, chokidar 5.0.0, picomatch 4.0.7, fastify 5.12.8, @fastify/static 11.0.0, ws 8.23.1, node-pty 1.1.0, zod 4.6.7, preact 10.29.8, @preact/signals 2.11.4, @xterm/xterm 6.0.0 (addon-fit 0.11.0, addon-unicode11 0.9.0, addon-web-links 0.12.0, addon-webgl 0.19.0), lucide-preact 1.88.0, vite 8.4.1, typescript 5.9.3, tsx 4.23.15, vitest 5.1.2, @playwright/test 1.64.0.
+Ukázka `examples/three-terrain`: three 0.187.0, @types/three 0.187.0, vite 8.4.1, typescript 5.9.3.
 
 ## Struktura
 
 ```text
 shared/   sdílené typy, zod schémata protokolu, kódy chyb, normalizace cest
-server/   Fastify + ws backend (auth, projekty, tmux, terminal manager, soubory, watcher, hledání, události)
-client/   Preact UI (layout, xterm.js terminály, Explorer, Monaco editor, hledání, Problémy)
+server/   Fastify + ws backend (auth, projekty, tmux, terminal manager, soubory, watcher, hledání, úlohy, náhled, události)
+client/   Preact UI (layout, xterm.js terminály, Explorer, Monaco editor, hledání, Problémy, úlohy, náhled, Výstup)
+examples/ three-terrain – samostatný ukázkový projekt Vite + Three.js s bridgem
 scripts/  dev / token / sessions
 tests/    unit, integration (reálný tmux/PTY), e2e (Playwright)
 docs/     zadání, mockup, návrh, architektura, akceptační kritéria
